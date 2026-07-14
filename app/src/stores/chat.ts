@@ -2,8 +2,12 @@ import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { api } from "../lib/api.js";
 import { ChatSocket } from "../lib/ws.js";
+import { decryptText, E2EE_CONTENT_TYPE, encryptText, unwrapChatKey } from "../lib/crypto.js";
+import { getLocalPrivateKeyJwk } from "../lib/e2ee.js";
 import type { ChatDto, LastMessageDto, MessageDto, ServerEvent } from "../types.js";
 import { useAuthStore } from "./auth.js";
+
+const LOCKED_PLACEHOLDER = "🔒 Encrypted message (unable to decrypt on this device)";
 
 const PAGE_SIZE = 50;
 const TYPING_TTL_MS = 3500;
@@ -25,6 +29,47 @@ export const useChatStore = defineStore("chat", () => {
   const connected = ref(false);
   let socket: ChatSocket | null = null;
   const lastTypingSentAt: Record<string, number> = {};
+  const chatKeyCache = new Map<string, Promise<CryptoKey | null>>();
+
+  /** Unwrap (and cache) the AES key for an encrypted chat; null if locked. */
+  function chatKeyFor(chat: ChatDto): Promise<CryptoKey | null> {
+    if (!chat.isEncrypted || !chat.encryptedKey) return Promise.resolve(null);
+    let cached = chatKeyCache.get(chat.id);
+    if (!cached) {
+      const priv = getLocalPrivateKeyJwk();
+      cached = priv
+        ? unwrapChatKey(chat.encryptedKey, priv).catch(() => null)
+        : Promise.resolve(null);
+      chatKeyCache.set(chat.id, cached);
+    }
+    return cached;
+  }
+
+  /** Decrypt an inbound message in place (no-op for plaintext messages). */
+  async function decryptInbound(
+    message: MessageDto,
+    chat?: ChatDto,
+  ): Promise<MessageDto> {
+    if (message.contentType !== E2EE_CONTENT_TYPE) return message;
+    const target = chat ?? chats.value.find((c) => c.id === message.chatId);
+    const key = target ? await chatKeyFor(target) : null;
+    if (!key) {
+      message.content = LOCKED_PLACEHOLDER;
+      return message;
+    }
+    try {
+      message.content = await decryptText(key, message.content);
+    } catch {
+      message.content = LOCKED_PLACEHOLDER;
+    }
+    return message;
+  }
+
+  async function decryptList(messages: MessageDto[], chatId: string): Promise<MessageDto[]> {
+    const chat = chats.value.find((c) => c.id === chatId);
+    await Promise.all(messages.map((m) => decryptInbound(m, chat)));
+    return messages;
+  }
 
   const activeChat = computed(
     () => chats.value.find((c) => c.id === activeChatId.value) ?? null,
@@ -81,6 +126,16 @@ export const useChatStore = defineStore("chat", () => {
 
   async function loadChats(): Promise<void> {
     const res = await api<{ chats: ChatDto[] }>("GET", "/chats");
+    // Sidebar previews of encrypted chats arrive as ciphertext — decrypt them.
+    await Promise.all(
+      res.chats.map(async (c) => {
+        if (!c.isEncrypted || !c.lastMessage) return;
+        const key = await chatKeyFor(c);
+        c.lastMessage.content = key
+          ? await decryptText(key, c.lastMessage.content).catch(() => "🔒")
+          : "🔒 Encrypted message";
+      }),
+    );
     chats.value = res.chats;
   }
 
@@ -89,14 +144,24 @@ export const useChatStore = defineStore("chat", () => {
       "GET",
       `/chats/${chatId}/messages?limit=${PAGE_SIZE}`,
     );
-    messagesByChat.value[chatId] = res.messages;
+    messagesByChat.value[chatId] = await decryptList(res.messages, chatId);
     hasOlderByChat.value[chatId] = res.messages.length === PAGE_SIZE;
     detachedChats.value.delete(chatId);
     detachedChats.value = new Set(detachedChats.value);
   }
 
+  /** True when the active chat is encrypted but this device can't unlock it. */
+  const activeChatLocked = ref(false);
+
+  async function refreshLockState(chatId: string): Promise<void> {
+    const chat = chats.value.find((c) => c.id === chatId);
+    activeChatLocked.value =
+      chat?.isEncrypted === true && (await chatKeyFor(chat)) === null;
+  }
+
   async function openChat(chatId: string): Promise<void> {
     activeChatId.value = chatId;
+    await refreshLockState(chatId);
     if (!messagesByChat.value[chatId] || detachedChats.value.has(chatId)) {
       await fetchLatest(chatId);
     }
@@ -106,11 +171,12 @@ export const useChatStore = defineStore("chat", () => {
   /** Jump to a specific message (search result): load a window around it. */
   async function openChatAt(chatId: string, messageId: number): Promise<void> {
     activeChatId.value = chatId;
+    await refreshLockState(chatId);
     const res = await api<{ messages: MessageDto[] }>(
       "GET",
       `/chats/${chatId}/messages?around=${messageId}&limit=${PAGE_SIZE}`,
     );
-    messagesByChat.value[chatId] = res.messages;
+    messagesByChat.value[chatId] = await decryptList(res.messages, chatId);
     hasOlderByChat.value[chatId] = true;
     const newest = res.messages[res.messages.length - 1];
     const chat = chats.value.find((c) => c.id === chatId);
@@ -142,6 +208,7 @@ export const useChatStore = defineStore("chat", () => {
       "GET",
       `/chats/${chatId}/messages?before=${oldest.id}&limit=${PAGE_SIZE}`,
     );
+    await decryptList(res.messages, chatId);
     messagesByChat.value[chatId] = [...res.messages, ...existing];
     hasOlderByChat.value[chatId] = res.messages.length === PAGE_SIZE;
   }
@@ -171,15 +238,28 @@ export const useChatStore = defineStore("chat", () => {
 
   async function sendMessage(content: string): Promise<void> {
     const chatId = activeChatId.value;
-    if (!chatId || !content.trim()) return;
+    const chat = activeChat.value;
+    if (!chatId || !chat || !content.trim()) return;
+    const plaintext = content.trim();
+
+    // Encrypted chat: ciphertext on the wire, plaintext in the local UI.
+    let wireContent = plaintext;
+    let contentType = "text/plain";
+    if (chat.isEncrypted) {
+      const key = await chatKeyFor(chat);
+      if (!key) return; // locked on this device — composer is disabled anyway
+      wireContent = await encryptText(key, plaintext);
+      contentType = E2EE_CONTENT_TYPE;
+    }
+
     const clientMsgId = crypto.randomUUID();
     const optimistic: MessageDto = {
       id: Number.MAX_SAFE_INTEGER, // sorts last; replaced by the ack
       chatId,
       senderId: auth.user!.id,
       clientMsgId,
-      content: content.trim(),
-      contentType: "text/plain",
+      content: plaintext,
+      contentType,
       createdAt: new Date().toISOString(),
       editedAt: null,
       pending: true,
@@ -190,16 +270,17 @@ export const useChatStore = defineStore("chat", () => {
       type: "message.send",
       chatId,
       clientMsgId,
-      content: optimistic.content,
+      content: wireContent,
+      contentType,
     });
     if (!sentViaWs) {
       try {
         const res = await api<{ message: MessageDto }>(
           "POST",
           `/chats/${chatId}/messages`,
-          { clientMsgId, content: optimistic.content },
+          { clientMsgId, content: wireContent, contentType },
         );
-        resolvePending(res.message);
+        resolvePending(await decryptInbound(res.message));
       } catch {
         // leave it pending; reconnect sync will reconcile or the user retries
       }
@@ -207,12 +288,20 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   async function editMessage(message: MessageDto, content: string): Promise<void> {
+    const chat = chats.value.find((c) => c.id === message.chatId);
+    let wireContent = content;
+    if (chat?.isEncrypted) {
+      const key = await chatKeyFor(chat);
+      if (!key) return;
+      wireContent = await encryptText(key, content);
+    }
     const res = await api<{ message: MessageDto }>(
       "PATCH",
       `/chats/${message.chatId}/messages/${message.id}`,
-      { content },
+      { content: wireContent },
     );
-    applyUpdated(res.message); // WS broadcast also arrives; both are idempotent
+    // WS broadcast also arrives; both paths decrypt and both are idempotent.
+    applyUpdated(await decryptInbound(res.message));
   }
 
   async function deleteMessage(message: MessageDto): Promise<void> {
@@ -322,7 +411,15 @@ export const useChatStore = defineStore("chat", () => {
     typingByChat.value = { ...typingByChat.value };
   }
 
+  // Message events involve async decryption; a serial queue preserves order.
+  let eventQueue: Promise<void> = Promise.resolve();
   function handleEvent(event: ServerEvent): void {
+    eventQueue = eventQueue
+      .then(() => handleEventAsync(event))
+      .catch((err) => console.error("event handling failed", err));
+  }
+
+  async function handleEventAsync(event: ServerEvent): Promise<void> {
     switch (event.type) {
       case "ready":
         connected.value = true;
@@ -336,11 +433,13 @@ export const useChatStore = defineStore("chat", () => {
         break;
       }
       case "message.ack":
+        await decryptInbound(event.message);
         resolvePending(event.message);
         updateChatPreview(event.message);
         break;
       case "message.new": {
         clearTyping(event.message.chatId, event.message.senderId);
+        await decryptInbound(event.message);
         if (resolvePending(event.message)) {
           updateChatPreview(event.message);
           break;
@@ -355,11 +454,19 @@ export const useChatStore = defineStore("chat", () => {
         break;
       }
       case "message.updated":
-        applyUpdated(event.message);
+        applyUpdated(await decryptInbound(event.message));
         break;
-      case "message.deleted":
+      case "message.deleted": {
+        const chat = chats.value.find((c) => c.id === event.chatId);
+        if (event.lastMessage && chat?.isEncrypted) {
+          const key = await chatKeyFor(chat);
+          event.lastMessage.content = key
+            ? await decryptText(key, event.lastMessage.content).catch(() => "🔒")
+            : "🔒 Encrypted message";
+        }
         applyDeleted(event.chatId, event.messageId, event.lastMessage);
         break;
+      }
       case "typing": {
         const perUser = { ...(typingByChat.value[event.chatId] ?? {}) };
         perUser[event.userId] = Date.now() + TYPING_TTL_MS;
@@ -404,6 +511,7 @@ export const useChatStore = defineStore("chat", () => {
       "GET",
       `/chats/${chatId}/messages?since=${newest?.id ?? 0}&limit=200`,
     );
+    await decryptList(res.messages, chatId);
     for (const message of res.messages) {
       if (!resolvePending(message) && !list.some((m) => m.id === message.id)) {
         // insert before any pending tail
@@ -427,6 +535,7 @@ export const useChatStore = defineStore("chat", () => {
     socket?.close();
     socket = null;
     connected.value = false;
+    chatKeyCache.clear();
     chats.value = [];
     messagesByChat.value = {};
     hasOlderByChat.value = {};
@@ -444,6 +553,7 @@ export const useChatStore = defineStore("chat", () => {
     activeChat,
     activeMessages,
     activeChatDetached,
+    activeChatLocked,
     activeTypers,
     activeDmSeenUpTo,
     hasOlderByChat,

@@ -8,6 +8,7 @@ import {
   setTokens,
   setUnauthenticatedHandler,
 } from "../lib/api.js";
+import { clearLocalPrivateKey, ensureUserKeys } from "../lib/e2ee.js";
 import type { UserDto } from "../types.js";
 
 interface AuthResponse {
@@ -34,6 +35,8 @@ export const useAuthStore = defineStore("auth", () => {
 
   async function login(email: string, password: string): Promise<void> {
     applyAuth(await api<AuthResponse>("POST", "/auth/login", { email, password }));
+    // Enroll/unlock E2EE keys while the password is in memory. Never blocks login.
+    await ensureUserKeys(password).catch(() => {});
   }
 
   async function register(input: {
@@ -43,6 +46,7 @@ export const useAuthStore = defineStore("auth", () => {
     displayName: string;
   }): Promise<void> {
     applyAuth(await api<AuthResponse>("POST", "/auth/register", input));
+    await ensureUserKeys(input.password).catch(() => {});
   }
 
   async function logout(): Promise<void> {
@@ -51,12 +55,14 @@ export const useAuthStore = defineStore("auth", () => {
       await api("POST", "/auth/logout", { refreshToken }).catch(() => {});
     }
     clearTokens();
+    clearLocalPrivateKey();
     setUser(null);
   }
 
   /** Session expired server-side (refresh rejected) — drop local state. */
   function sessionExpired(): void {
     clearTokens();
+    clearLocalPrivateKey();
     setUser(null);
   }
   setUnauthenticatedHandler(sessionExpired);

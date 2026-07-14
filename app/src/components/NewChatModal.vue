@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { api } from "../lib/api.js";
+import { generateChatKey, wrapChatKeyFor, type WrappedChatKey } from "../lib/crypto.js";
+import { getLocalPrivateKeyJwk } from "../lib/e2ee.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChatStore } from "../stores/chat.js";
 import type { ChatDto } from "../types.js";
@@ -13,6 +15,7 @@ interface DirectoryUser {
   id: string;
   displayName: string;
   email: string;
+  publicKey: JsonWebKey | null;
 }
 
 const users = ref<DirectoryUser[]>([]);
@@ -42,17 +45,43 @@ function toggle(id: string): void {
   selected.value = next;
 }
 
+// Encryption is possible when every member (incl. me) has published a public
+// key and this device holds an unlocked private key.
+const canEncrypt = computed(() => {
+  if (selected.value.size === 0 || getLocalPrivateKeyJwk() === null) return false;
+  const memberIds = new Set([auth.user!.id, ...selected.value]);
+  return users.value
+    .filter((u) => memberIds.has(u.id))
+    .every((u) => u.publicKey !== null);
+});
+
+async function buildEncryptedKeys(): Promise<
+  Array<{ userId: string; encryptedKey: WrappedChatKey }>
+> {
+  const memberIds = new Set([auth.user!.id, ...selected.value]);
+  const members = users.value.filter((u) => memberIds.has(u.id));
+  const chatKey = await generateChatKey();
+  return Promise.all(
+    members.map(async (m) => ({
+      userId: m.id,
+      encryptedKey: await wrapChatKeyFor(m.publicKey!, chatKey),
+    })),
+  );
+}
+
 async function create(): Promise<void> {
   error.value = "";
   busy.value = true;
   try {
+    const encryptedKeys = canEncrypt.value ? await buildEncryptedKeys() : undefined;
     const body =
       mode.value === "dm"
-        ? { type: "dm" as const, userId: [...selected.value][0]! }
+        ? { type: "dm" as const, userId: [...selected.value][0]!, encryptedKeys }
         : {
             type: "group" as const,
             title: title.value.trim(),
             memberIds: [...selected.value],
+            encryptedKeys,
           };
     const res = await api<{ chat: ChatDto }>("POST", "/chats", body);
     if (!chat.chats.some((c) => c.id === res.chat.id)) {
@@ -119,6 +148,14 @@ const tabClass = (active: boolean) =>
           Nobody else has joined yet — send an invite first.
         </p>
       </div>
+
+      <p v-if="selected.size > 0" class="text-xs" :class="canEncrypt ? 'text-online' : 'text-dim'">
+        <template v-if="canEncrypt">🔒 This chat will be end-to-end encrypted.</template>
+        <template v-else>
+          ⚠ Not encrypted — a selected member hasn't set up encryption keys yet
+          (they get keys automatically on their next sign-in).
+        </template>
+      </p>
 
       <p v-if="error" class="text-[13px] text-danger">{{ error }}</p>
       <div class="flex justify-end gap-2">

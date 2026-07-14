@@ -2,8 +2,11 @@
 // Exercises the full flow: invites → register → login → refresh rotation →
 // DM idempotency → WebSocket delivery → idempotent sends → unread counts.
 // Usage: npm run smoke   (server must be up; DB reachable for invite bootstrap)
+import type { webcrypto } from "node:crypto";
 import { pool } from "../src/db.js";
 import { generateInviteCode } from "../src/routes/admin.js";
+
+type CKey = webcrypto.CryptoKey;
 
 const BASE = process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:8787";
 const WS_BASE = BASE.replace(/^http/, "ws");
@@ -369,6 +372,135 @@ async function main(): Promise<void> {
     "deleted content is unsearchable",
     !searchDeleted.data.messages.some((m: any) => m.id === ack.message.id),
   );
+
+  // -- end-to-end encryption ----------------------------------------------------
+  // Real WebCrypto (Node ships it): mirrors the client's scheme exactly.
+  const subtle = globalThis.crypto.subtle;
+  const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
+  const AES = { name: "AES-GCM", length: 256 } as const;
+  const b64 = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as Uint8Array).toString("base64");
+  const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
+  const te = new TextEncoder();
+  const td = new TextDecoder();
+
+  async function wrapKey(password: string, salt: Uint8Array, iterations: number) {
+    const material = await subtle.importKey("raw", te.encode(password), "PBKDF2", false, ["deriveKey"]);
+    return subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+      material, AES, false, ["encrypt", "decrypt"],
+    );
+  }
+  async function makeUserKeys(password: string) {
+    const pair = await subtle.generateKey(ECDH, true, ["deriveKey"]);
+    const publicKey = await subtle.exportKey("jwk", pair.publicKey);
+    const privateKeyJwk = await subtle.exportKey("jwk", pair.privateKey);
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const wk = await wrapKey(password, salt, 310_000);
+    const ct = await subtle.encrypt({ name: "AES-GCM", iv }, wk, te.encode(JSON.stringify(privateKeyJwk)));
+    return {
+      publicKey, privateKeyJwk,
+      wrappedPrivateKey: { salt: b64(salt), iv: b64(iv), ciphertext: b64(ct), iterations: 310_000 },
+    };
+  }
+  async function unwrapPriv(w: any, password: string) {
+    const wk = await wrapKey(password, unb64(w.salt), w.iterations);
+    const plain = await subtle.decrypt({ name: "AES-GCM", iv: unb64(w.iv) }, wk, unb64(w.ciphertext));
+    return JSON.parse(td.decode(plain));
+  }
+  async function wrapChatKeyFor(pubJwk: any, chatKey: CKey) {
+    const eph = await subtle.generateKey(ECDH, true, ["deriveKey"]);
+    const pub = await subtle.importKey("jwk", pubJwk, ECDH, false, []);
+    const shared = await subtle.deriveKey({ name: "ECDH", public: pub }, eph.privateKey, AES, false, ["encrypt"]);
+    const raw = await subtle.exportKey("raw", chatKey);
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const ct = await subtle.encrypt({ name: "AES-GCM", iv }, shared, raw);
+    return { epk: await subtle.exportKey("jwk", eph.publicKey), iv: b64(iv), ciphertext: b64(ct) };
+  }
+  async function unwrapChat(w: any, privJwk: any) {
+    const priv = await subtle.importKey("jwk", privJwk, ECDH, false, ["deriveKey"]);
+    const epk = await subtle.importKey("jwk", w.epk, ECDH, false, []);
+    const shared = await subtle.deriveKey({ name: "ECDH", public: epk }, priv, AES, false, ["decrypt"]);
+    const raw = await subtle.decrypt({ name: "AES-GCM", iv: unb64(w.iv) }, shared, unb64(w.ciphertext));
+    return subtle.importKey("raw", raw, AES, false, ["encrypt", "decrypt"]);
+  }
+  const encText = async (k: CKey, t: string) => {
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    return `${b64(iv)}.${b64(await subtle.encrypt({ name: "AES-GCM", iv }, k, te.encode(t)))}`;
+  };
+  const decText = async (k: CKey, p: string) => {
+    const [iv, ct] = p.split(".");
+    return td.decode(await subtle.decrypt({ name: "AES-GCM", iv: unb64(iv!) }, k, unb64(ct!)));
+  };
+
+  // key registration
+  const aliceKeys = await makeUserKeys("correct horse battery staple");
+  const putKeys = await req("PUT", "/me/keys",
+    { publicKey: aliceKeys.publicKey, wrappedPrivateKey: aliceKeys.wrappedPrivateKey }, aliceToken);
+  ok("e2ee keys registered", putKeys.status === 201);
+  const dupKeys = await req("PUT", "/me/keys",
+    { publicKey: aliceKeys.publicKey, wrappedPrivateKey: aliceKeys.wrappedPrivateKey }, aliceToken);
+  ok("key registration is write-once", dupKeys.status === 409);
+
+  const fetchedKeys = await req("GET", "/me/keys", undefined, aliceToken);
+  const unlocked = await unwrapPriv(fetchedKeys.data.wrappedPrivateKey, "correct horse battery staple");
+  ok("escrowed private key unlocks with password", unlocked.d === (aliceKeys.privateKeyJwk as any).d);
+  let wrongPw = false;
+  try { await unwrapPriv(fetchedKeys.data.wrappedPrivateKey, "wrong-password"); } catch { wrongPw = true; }
+  ok("wrong password cannot unlock private key", wrongPw);
+
+  const bobKeys = await makeUserKeys("hunter2hunter2");
+  await req("PUT", "/me/keys",
+    { publicKey: bobKeys.publicKey, wrappedPrivateKey: bobKeys.wrappedPrivateKey }, bobToken);
+  const dir = await req("GET", "/users", undefined, bobToken);
+  ok("directory exposes public keys",
+    dir.data.users.find((u: any) => u.id === alice.data.user.id)?.publicKey?.x !== undefined);
+
+  // encrypted chat creation (group, so it can't collide with the earlier DM)
+  const secretKey = (await subtle.generateKey(AES, true, ["encrypt", "decrypt"])) as CKey;
+  const badCoverage = await req("POST", "/chats", {
+    type: "group", title: "bad", memberIds: [bob.data.user.id],
+    encryptedKeys: [
+      { userId: alice.data.user.id, encryptedKey: await wrapChatKeyFor(aliceKeys.publicKey, secretKey) },
+      { userId: eve.data.user.id, encryptedKey: await wrapChatKeyFor(aliceKeys.publicKey, secretKey) },
+    ],
+  }, aliceToken);
+  ok("encryptedKeys coverage is enforced", badCoverage.status === 400);
+
+  const secretChat = await req("POST", "/chats", {
+    type: "group", title: "secret plans", memberIds: [bob.data.user.id],
+    encryptedKeys: [
+      { userId: alice.data.user.id, encryptedKey: await wrapChatKeyFor(aliceKeys.publicKey, secretKey) },
+      { userId: bob.data.user.id, encryptedKey: await wrapChatKeyFor(bobKeys.publicKey, secretKey) },
+    ],
+  }, aliceToken);
+  ok("encrypted chat created",
+    secretChat.status === 201 && secretChat.data.chat.isEncrypted && secretChat.data.chat.encryptedKey !== null);
+  const chatCreatedEvt = await wsBob.nextOfType("chat.created");
+  ok("recipient gets their own wrapped chat key",
+    chatCreatedEvt.chat.isEncrypted && chatCreatedEvt.chat.encryptedKey !== null);
+
+  // encrypted message round trip
+  const plaintext = "the cake is a lie 🎂";
+  const sent = await req("POST", `/chats/${secretChat.data.chat.id}/messages`, {
+    clientMsgId: globalThis.crypto.randomUUID(),
+    content: await encText(secretKey, plaintext),
+    contentType: "application/x-e2ee",
+  }, aliceToken);
+  ok("encrypted message accepted", sent.status === 201);
+
+  const encEvt = await wsBob.nextOfType("message.new");
+  ok("relay carries ciphertext, not plaintext",
+    encEvt.message.contentType === "application/x-e2ee" && !encEvt.message.content.includes("cake"));
+  const bobChatKey = await unwrapChat(chatCreatedEvt.chat.encryptedKey, bobKeys.privateKeyJwk);
+  ok("recipient decrypts with own private key",
+    (await decText(bobChatKey, encEvt.message.content)) === plaintext);
+
+  // the database itself only holds ciphertext
+  const atRest = await pool.query(
+    "select content, content_type from messages where id = $1", [sent.data.message.id]);
+  ok("ciphertext at rest in Postgres",
+    atRest.rows[0].content_type === "application/x-e2ee" && !atRest.rows[0].content.includes("cake"));
 
   wsAlice.close();
   wsBob.close();

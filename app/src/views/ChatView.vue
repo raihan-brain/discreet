@@ -215,6 +215,7 @@ const typingLabel = computed(() => {
                 class="size-2 shrink-0 rounded-full bg-online"
               />
               <span class="truncate">{{ chat.chatName(c) }}</span>
+              <span v-if="c.isEncrypted" class="shrink-0 text-[11px]" title="End-to-end encrypted">🔒</span>
             </span>
             <span
               v-if="c.unreadCount"
@@ -237,6 +238,13 @@ const typingLabel = computed(() => {
       <template v-if="chat.activeChat">
         <header class="flex items-baseline gap-2.5 border-b border-edge px-4.5 py-3.5">
           <strong>{{ chat.chatName(chat.activeChat) }}</strong>
+          <span
+            v-if="chat.activeChat.isEncrypted"
+            class="text-xs text-online"
+            title="Messages in this chat are end-to-end encrypted — the server only ever sees ciphertext."
+          >
+            🔒 end-to-end encrypted
+          </span>
           <span v-if="chat.activeChat.isGroup" class="truncate text-xs text-dim">
             {{ chat.activeChat.members.map((m) => m.displayName).join(", ") }}
           </span>
@@ -292,6 +300,10 @@ const typingLabel = computed(() => {
         </div>
 
         <footer class="border-t border-edge px-4.5 pt-1.5 pb-3.5">
+          <p v-if="chat.activeChatLocked" class="pb-2 text-xs text-danger">
+            🔒 This chat is encrypted and can't be unlocked on this device — sign
+            out and back in to restore your encryption keys.
+          </p>
           <p class="h-5 text-xs text-dim">{{ typingLabel }}</p>
           <div class="flex items-end gap-2.5">
             <textarea
@@ -299,11 +311,19 @@ const typingLabel = computed(() => {
               v-model="draft"
               class="input resize-none"
               rows="1"
+              maxlength="8000"
+              :disabled="chat.activeChatLocked"
               placeholder="Type a message…"
               @input="onComposerInput"
               @keydown.enter.exact.prevent="send"
             />
-            <button class="btn" :disabled="!draft.trim()" @click="send">Send</button>
+            <button
+              class="btn"
+              :disabled="!draft.trim() || chat.activeChatLocked"
+              @click="send"
+            >
+              Send
+            </button>
           </div>
         </footer>
       </template>

@@ -32,11 +32,17 @@ export interface LastMessageDto {
   createdAt: string;
 }
 
+/** Opaque E2EE blob: ephemeral public key + AES-GCM ciphertext (client-defined). */
+export type WrappedChatKey = Record<string, unknown>;
+
 export interface ChatDto {
   id: string;
   isGroup: boolean;
   title: string | null;
   createdAt: string;
+  isEncrypted: boolean;
+  /** The caller's own wrapped copy of the chat key (null for plaintext chats). */
+  encryptedKey: WrappedChatKey | null;
   lastReadMessageId: number;
   unreadCount: number;
   lastMessage: LastMessageDto | null;
@@ -92,6 +98,8 @@ export interface ChatRow {
   is_group: boolean;
   title: string | null;
   created_at: Date;
+  is_encrypted: boolean;
+  encrypted_key: WrappedChatKey | null;
   last_read_message_id: string;
   unread_count: number;
   last_message: LastMessageDto | null;
@@ -105,6 +113,8 @@ export function toChatDto(row: ChatRow): ChatDto {
     isGroup: row.is_group,
     title: row.title,
     createdAt: row.created_at.toISOString(),
+    isEncrypted: row.is_encrypted,
+    encryptedKey: row.encrypted_key ?? null,
     lastReadMessageId: Number(row.last_read_message_id),
     unreadCount: row.unread_count,
     lastMessage: row.last_message,

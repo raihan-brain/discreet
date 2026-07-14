@@ -2,6 +2,9 @@
 
 Private, invite-only chat for family and friends. Tauri + Vue 3 desktop client,
 Node/TypeScript backend (Fastify + WebSockets), PostgreSQL, Redis pub/sub.
+New chats are **end-to-end encrypted** (ECDH P-256 + AES-256-GCM, WebCrypto)
+whenever all members have keys — the server stores and relays ciphertext only.
+Threat model: [ADR-002 §7](ADR/adr-002-v1-implementation-amendments.md).
 
 - **Full architecture guide** (stack rationale, alternatives, AWS/GCP deployment): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Original ADR: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
@@ -64,7 +67,7 @@ send them privately (WhatsApp/SMS), one code per person.
 - `POST /chats/:id/messages` `{clientMsgId, content}` (idempotent) · `POST /chats/:id/read`
 - `PATCH /chats/:id/messages/:messageId` (author edit) · `DELETE …/:messageId` (author hard delete — row removed permanently)
 - `GET /search?q=` — full-text search across the caller's chats
-- `GET /users` · `POST /admin/invites` · `GET /admin/invites` · `GET /healthz`
+- `GET /users` (incl. public keys) · `PUT/GET /me/keys` (E2EE key escrow, write-once) · `POST /admin/invites` · `GET /admin/invites` · `GET /healthz`
 - `GET /ws?token=` — events: `ready`, `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `typing`, `read`, `presence`; client sends `message.send`, `read`, `typing`, `ping`
 
 ## Deploy (GCP, per the ADR)

@@ -32,11 +32,20 @@ export interface LastMessageDto {
   createdAt: string;
 }
 
+export interface WrappedChatKeyDto {
+  epk: JsonWebKey;
+  iv: string;
+  ciphertext: string;
+}
+
 export interface ChatDto {
   id: string;
   isGroup: boolean;
   title: string | null;
   createdAt: string;
+  isEncrypted: boolean;
+  /** My wrapped copy of the chat key (null for plaintext chats). */
+  encryptedKey: WrappedChatKeyDto | null;
   lastReadMessageId: number;
   unreadCount: number;
   lastMessage: LastMessageDto | null;
@@ -64,7 +73,13 @@ export type ServerEvent =
   | { type: "error"; message: string };
 
 export type ClientEvent =
-  | { type: "message.send"; chatId: string; clientMsgId: string; content: string }
+  | {
+      type: "message.send";
+      chatId: string;
+      clientMsgId: string;
+      content: string;
+      contentType?: string;
+    }
   | { type: "read"; chatId: string; lastReadMessageId: number }
   | { type: "typing"; chatId: string }
   | { type: "ping" };

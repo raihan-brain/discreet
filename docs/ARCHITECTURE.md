@@ -277,9 +277,14 @@ anywhere.
   password) and rate-limited.
 - **Hard deletes** for user content (§3); server refuses to boot in
   production with the placeholder JWT secret.
-- **E2EE (roadmap phase 4)**: the schema and relay are already
-  payload-agnostic (`content` + `content_type`), so moving to client-side
-  encryption changes what clients put in `content`, not the server design.
+- **E2EE (shipped, v1.2)**: new chats are end-to-end encrypted when all members
+  have keys — per-user ECDH P-256 identity keys (private key escrowed only in
+  password-wrapped form, PBKDF2 + AES-GCM, write-once), per-chat AES-256-GCM
+  keys wrapped per member (ECIES-style), ciphertext-only on the wire and at
+  rest. Exactly as predicted, the server design didn't change: ciphertext rides
+  the existing `content` column with `content_type = application/x-e2ee`.
+  Honest threat model and its v1 limits (no forward secrecy, TOFU keys, no
+  PAKE): ADR-002 §7.
 
 ---
 

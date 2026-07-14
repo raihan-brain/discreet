@@ -14,15 +14,16 @@ export async function sendMessage(
   chatId: string,
   clientMsgId: string,
   content: string,
+  contentType = "text/plain",
 ): Promise<{ message: MessageDto; duplicate: boolean }> {
   await assertMember(chatId, senderId);
 
   const inserted = await query<MessageRow>(
-    `insert into messages (chat_id, sender_id, client_msg_id, content)
-     values ($1, $2, $3, $4)
+    `insert into messages (chat_id, sender_id, client_msg_id, content, content_type)
+     values ($1, $2, $3, $4, $5)
      on conflict (chat_id, sender_id, client_msg_id) do nothing
      returning *`,
-    [chatId, senderId, clientMsgId, content],
+    [chatId, senderId, clientMsgId, content, contentType],
   );
 
   let row = inserted.rows[0];

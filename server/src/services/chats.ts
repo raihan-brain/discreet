@@ -1,3 +1,4 @@
+import type pg from "pg";
 import { query, withTransaction } from "../db.js";
 import { ApiError } from "../lib/errors.js";
 import { publish } from "../ws/pubsub.js";
@@ -6,8 +7,10 @@ import { toChatDto, type ChatDto, type ChatRow } from "../types.js";
 // One SELECT serves both the chat list and single-chat fetch: chat + caller's
 // read state + unread count + last message + members, all in one round trip.
 const CHAT_SELECT = `
-select c.id, c.is_group, c.title, c.created_at,
+select c.id, c.is_group, c.title, c.created_at, c.is_encrypted,
   cm.last_read_message_id,
+  (select ck.encrypted_key from chat_keys ck
+     where ck.chat_id = c.id and ck.user_id = cm.user_id) as encrypted_key,
   (select count(*)::int from messages m
      where m.chat_id = c.id
        and m.id > cm.last_read_message_id
@@ -77,27 +80,61 @@ async function publishChatCreated(chatId: string, recipientIds: string[]) {
   }
 }
 
+export interface EncryptedKeyEntry {
+  userId: string;
+  encryptedKey: Record<string, unknown>;
+}
+
+/** Every member must get a wrapped copy of the chat key, nobody else. */
+function assertKeysCoverMembers(entries: EncryptedKeyEntry[], memberIds: string[]): void {
+  const provided = new Set(entries.map((e) => e.userId));
+  const members = new Set(memberIds);
+  const covered =
+    provided.size === members.size && [...members].every((id) => provided.has(id));
+  if (!covered) {
+    throw new ApiError(400, "encryptedKeys must cover exactly the chat members");
+  }
+}
+
+async function insertChatKeys(
+  client: pg.PoolClient,
+  chatId: string,
+  entries: EncryptedKeyEntry[],
+): Promise<void> {
+  for (const entry of entries) {
+    await client.query(
+      "insert into chat_keys (chat_id, user_id, encrypted_key) values ($1, $2, $3)",
+      [chatId, entry.userId, JSON.stringify(entry.encryptedKey)],
+    );
+  }
+}
+
 export async function createDm(
   userId: string,
   otherUserId: string,
+  encryptedKeys?: EncryptedKeyEntry[],
 ): Promise<{ chat: ChatDto; created: boolean }> {
   if (userId === otherUserId) throw new ApiError(400, "cannot DM yourself");
   await assertUsersExist([otherUserId]);
+  if (encryptedKeys) assertKeysCoverMembers(encryptedKeys, [userId, otherUserId]);
 
   const dmKey = [userId, otherUserId].sort().join(":");
   const { chatId, created } = await withTransaction(async (client) => {
     const ins = await client.query<{ id: string }>(
-      `insert into chats (is_group, dm_key, created_by) values (false, $1, $2)
+      `insert into chats (is_group, dm_key, created_by, is_encrypted)
+       values (false, $1, $2, $3)
        on conflict (dm_key) do nothing returning id`,
-      [dmKey, userId],
+      [dmKey, userId, encryptedKeys !== undefined],
     );
     if (ins.rows[0]) {
       await client.query(
         "insert into chat_members (chat_id, user_id) values ($1, $2), ($1, $3)",
         [ins.rows[0].id, userId, otherUserId],
       );
+      if (encryptedKeys) await insertChatKeys(client, ins.rows[0].id, encryptedKeys);
       return { chatId: ins.rows[0].id, created: true };
     }
+    // Existing DM wins — its encryption state is already settled.
     const existing = await client.query<{ id: string }>(
       "select id from chats where dm_key = $1",
       [dmKey],
@@ -114,14 +151,17 @@ export async function createGroup(
   userId: string,
   title: string,
   members: string[],
+  encryptedKeys?: EncryptedKeyEntry[],
 ): Promise<{ chat: ChatDto; created: boolean }> {
   const ids = [...new Set([userId, ...members])];
   await assertUsersExist(ids);
+  if (encryptedKeys) assertKeysCoverMembers(encryptedKeys, ids);
 
   const chatId = await withTransaction(async (client) => {
     const res = await client.query<{ id: string }>(
-      "insert into chats (is_group, title, created_by) values (true, $1, $2) returning id",
-      [title, userId],
+      `insert into chats (is_group, title, created_by, is_encrypted)
+       values (true, $1, $2, $3) returning id`,
+      [title, userId, encryptedKeys !== undefined],
     );
     const id = res.rows[0]!.id;
     for (const memberId of ids) {
@@ -130,6 +170,7 @@ export async function createGroup(
         [id, memberId],
       );
     }
+    if (encryptedKeys) await insertChatKeys(client, id, encryptedKeys);
     return id;
   });
 

@@ -30,8 +30,8 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     const body = createChatSchema.parse(req.body);
     const result =
       body.type === "dm"
-        ? await createDm(req.userId, body.userId)
-        : await createGroup(req.userId, body.title, body.memberIds);
+        ? await createDm(req.userId, body.userId, body.encryptedKeys)
+        : await createGroup(req.userId, body.title, body.memberIds, body.encryptedKeys);
     reply.code(result.created ? 201 : 200);
     return { chat: result.chat };
   });
@@ -51,6 +51,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       id,
       body.clientMsgId,
       body.content,
+      body.contentType,
     );
     reply.code(duplicate ? 200 : 201);
     return { message };

@@ -7,6 +7,7 @@ import { config } from "./config.js";
 import { ApiError } from "./lib/errors.js";
 import authPlugin from "./plugins/auth.js";
 import { authRoutes } from "./routes/auth.js";
+import { keyRoutes } from "./routes/keys.js";
 import { userRoutes } from "./routes/users.js";
 import { chatRoutes } from "./routes/chats.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -45,6 +46,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await app.register(healthRoutes);
   await app.register(authRoutes, { prefix: "/auth" });
+  await app.register(keyRoutes);
   await app.register(userRoutes);
   await app.register(chatRoutes);
   await app.register(adminRoutes, { prefix: "/admin" });
