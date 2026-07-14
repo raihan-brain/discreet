@@ -1,0 +1,319 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import { useAuthStore } from "../stores/auth.js";
+import { useChatStore } from "../stores/chat.js";
+import NewChatModal from "../components/NewChatModal.vue";
+import InviteModal from "../components/InviteModal.vue";
+import MessageItem from "../components/MessageItem.vue";
+import type { MessageDto } from "../types.js";
+
+const auth = useAuthStore();
+const chat = useChatStore();
+const router = useRouter();
+
+const draft = ref("");
+const showNewChat = ref(false);
+const showInvites = ref(false);
+const scroller = ref<HTMLElement | null>(null);
+const composer = ref<HTMLTextAreaElement | null>(null);
+
+// -- search ------------------------------------------------------------------
+const searchQuery = ref("");
+const searchResults = ref<MessageDto[]>([]);
+const searching = ref(false);
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(searchQuery, (q) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  if (!q.trim()) {
+    searchResults.value = [];
+    return;
+  }
+  searchTimer = setTimeout(async () => {
+    searching.value = true;
+    try {
+      searchResults.value = await chat.searchMessages(q.trim());
+    } finally {
+      searching.value = false;
+    }
+  }, 300);
+});
+
+async function openResult(m: MessageDto): Promise<void> {
+  searchQuery.value = "";
+  await chat.openChatAt(m.chatId, m.id);
+  await nextTick();
+  scroller.value
+    ?.querySelector(`[data-mid="${m.id}"]`)
+    ?.scrollIntoView({ block: "center" });
+}
+
+// -- lifecycle -----------------------------------------------------------------
+onMounted(() => void chat.init());
+onUnmounted(() => chat.teardown());
+
+// Keep the view pinned to the newest message when the open chat updates.
+watch(
+  () => [chat.activeChatId, chat.activeMessages.length],
+  async () => {
+    if (chat.highlightMessageId !== null) return; // jumped to a search result
+    const el = scroller.value;
+    const nearBottom =
+      el === null || el.scrollHeight - el.scrollTop - el.clientHeight < 200;
+    await nextTick();
+    if (scroller.value && nearBottom) {
+      scroller.value.scrollTop = scroller.value.scrollHeight;
+    }
+  },
+);
+
+// -- composer -----------------------------------------------------------------
+function onComposerInput(): void {
+  const el = composer.value;
+  if (el) {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }
+  chat.sendTyping();
+}
+
+function send(): void {
+  const text = draft.value;
+  draft.value = "";
+  if (composer.value) composer.value.style.height = "auto";
+  void chat.sendMessage(text);
+}
+
+async function logout(): Promise<void> {
+  chat.teardown();
+  await auth.logout();
+  void router.push("/login");
+}
+
+// -- rendering helpers -----------------------------------------------------------
+function senderName(senderId: string): string {
+  if (senderId === auth.user?.id) return "You";
+  return (
+    chat.activeChat?.members.find((m) => m.id === senderId)?.displayName ?? "Unknown"
+  );
+}
+
+function fmtDay(iso: string): string {
+  const d = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+type TimelineItem =
+  | { kind: "divider"; key: string; label: string }
+  | { kind: "message"; key: string; message: MessageDto };
+
+const timeline = computed<TimelineItem[]>(() => {
+  const items: TimelineItem[] = [];
+  let lastDay = "";
+  for (const m of chat.activeMessages) {
+    const day = new Date(m.createdAt).toDateString();
+    if (day !== lastDay) {
+      lastDay = day;
+      items.push({ kind: "divider", key: `d-${day}`, label: fmtDay(m.createdAt) });
+    }
+    items.push({ kind: "message", key: m.clientMsgId, message: m });
+  }
+  return items;
+});
+
+/** Last own message id — "Seen" renders when the DM partner has read it. */
+const lastOwnMessageId = computed(() => {
+  const last = chat.activeMessages.findLast(
+    (m) => m.senderId === auth.user?.id && !m.pending,
+  );
+  return last?.id ?? 0;
+});
+
+const typingLabel = computed(() => {
+  const names = chat.activeTypers;
+  if (names.length === 0) return "";
+  if (names.length === 1) return `${names[0]} is typing…`;
+  return `${names.join(", ")} are typing…`;
+});
+</script>
+
+<template>
+  <div class="grid h-full grid-cols-[300px_1fr]">
+    <aside class="flex min-w-0 flex-col border-r border-edge bg-panel">
+      <header class="flex items-center justify-between gap-2 border-b border-edge p-3.5">
+        <div class="flex min-w-0 flex-col">
+          <strong class="truncate">{{ auth.user?.displayName }}</strong>
+          <span v-if="!chat.connected" class="text-xs text-dim">connecting…</span>
+        </div>
+        <div class="flex shrink-0 gap-1.5">
+          <button
+            v-if="auth.user?.isAdmin"
+            class="btn btn-ghost px-2.5 py-1 text-xs"
+            title="Invites"
+            @click="showInvites = true"
+          >
+            Invites
+          </button>
+          <button class="btn btn-ghost px-2.5 py-1 text-xs" @click="logout">
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <div class="flex flex-col gap-2 px-3.5 pt-3">
+        <input
+          v-model="searchQuery"
+          class="input py-1.5 text-sm"
+          placeholder="Search messages…"
+        />
+        <button class="btn" @click="showNewChat = true">+ New chat</button>
+      </div>
+
+      <!-- search results replace the chat list while a query is active -->
+      <nav v-if="searchQuery.trim()" class="flex flex-col gap-0.5 overflow-y-auto p-2">
+        <p v-if="searching" class="p-2 text-center text-[13px] text-dim">Searching…</p>
+        <p
+          v-else-if="searchResults.length === 0"
+          class="p-2 text-center text-[13px] text-dim"
+        >
+          No matches.
+        </p>
+        <button
+          v-for="m in searchResults"
+          :key="m.id"
+          class="flex cursor-pointer flex-col gap-0.5 rounded-[10px] px-3 py-2.5 text-left hover:bg-panel-2"
+          @click="openResult(m)"
+        >
+          <span class="flex items-center justify-between gap-2">
+            <span class="truncate font-semibold">{{ chat.chatNameById(m.chatId) }}</span>
+            <span class="shrink-0 text-[11px] text-dim">
+              {{ new Date(m.createdAt).toLocaleDateString() }}
+            </span>
+          </span>
+          <span class="truncate text-xs text-dim">{{ m.content }}</span>
+        </button>
+      </nav>
+
+      <nav v-else class="flex flex-col gap-0.5 overflow-y-auto p-2">
+        <button
+          v-for="c in chat.chats"
+          :key="c.id"
+          class="flex cursor-pointer flex-col gap-0.5 rounded-[10px] px-3 py-2.5 text-left hover:bg-panel-2"
+          :class="{ 'bg-panel-2': c.id === chat.activeChatId }"
+          @click="chat.openChat(c.id)"
+        >
+          <span class="flex items-center justify-between gap-2">
+            <span class="flex min-w-0 items-center gap-1.5 font-semibold">
+              <span
+                v-if="chat.isOnline(c)"
+                class="size-2 shrink-0 rounded-full bg-online"
+              />
+              <span class="truncate">{{ chat.chatName(c) }}</span>
+            </span>
+            <span
+              v-if="c.unreadCount"
+              class="shrink-0 rounded-full bg-accent px-1.5 py-px text-[11px]"
+            >
+              {{ c.unreadCount }}
+            </span>
+          </span>
+          <span class="truncate text-xs text-dim">
+            {{ c.lastMessage?.content ?? "No messages yet" }}
+          </span>
+        </button>
+        <p v-if="chat.chats.length === 0" class="text-center text-[13px] text-dim">
+          No chats yet — start one!
+        </p>
+      </nav>
+    </aside>
+
+    <main class="flex min-w-0 flex-col">
+      <template v-if="chat.activeChat">
+        <header class="flex items-baseline gap-2.5 border-b border-edge px-4.5 py-3.5">
+          <strong>{{ chat.chatName(chat.activeChat) }}</strong>
+          <span v-if="chat.activeChat.isGroup" class="truncate text-xs text-dim">
+            {{ chat.activeChat.members.map((m) => m.displayName).join(", ") }}
+          </span>
+        </header>
+
+        <div
+          ref="scroller"
+          class="relative flex flex-1 flex-col gap-2.5 overflow-y-auto p-4.5"
+        >
+          <button
+            v-if="chat.hasOlderByChat[chat.activeChat.id]"
+            class="btn btn-ghost self-center px-3 py-1 text-xs"
+            @click="chat.loadOlder()"
+          >
+            Load older messages
+          </button>
+
+          <template v-for="item in timeline" :key="item.key">
+            <div v-if="item.kind === 'divider'" class="flex items-center gap-3 py-1">
+              <span class="h-px flex-1 bg-edge" />
+              <span class="text-[11px] text-dim">{{ item.label }}</span>
+              <span class="h-px flex-1 bg-edge" />
+            </div>
+            <template v-else>
+              <MessageItem
+                :data-mid="item.message.id"
+                :message="item.message"
+                :own="item.message.senderId === auth.user?.id"
+                :sender-name="senderName(item.message.senderId)"
+                :highlighted="item.message.id === chat.highlightMessageId"
+              />
+              <span
+                v-if="
+                  !chat.activeChat.isGroup &&
+                  item.message.id === lastOwnMessageId &&
+                  chat.activeDmSeenUpTo >= lastOwnMessageId
+                "
+                class="-mt-2 self-end text-[11px] text-dim"
+              >
+                Seen
+              </span>
+            </template>
+          </template>
+        </div>
+
+        <div
+          v-if="chat.activeChatDetached"
+          class="flex justify-center border-t border-edge bg-panel py-2"
+        >
+          <button class="btn px-3 py-1 text-xs" @click="chat.jumpToLatest()">
+            ↓ Jump to latest messages
+          </button>
+        </div>
+
+        <footer class="border-t border-edge px-4.5 pt-1.5 pb-3.5">
+          <p class="h-5 text-xs text-dim">{{ typingLabel }}</p>
+          <div class="flex items-end gap-2.5">
+            <textarea
+              ref="composer"
+              v-model="draft"
+              class="input resize-none"
+              rows="1"
+              placeholder="Type a message…"
+              @input="onComposerInput"
+              @keydown.enter.exact.prevent="send"
+            />
+            <button class="btn" :disabled="!draft.trim()" @click="send">Send</button>
+          </div>
+        </footer>
+      </template>
+
+      <div v-else class="grid flex-1 place-items-center text-dim">
+        <p>Select a chat or start a new one.</p>
+      </div>
+    </main>
+
+    <NewChatModal v-if="showNewChat" @close="showNewChat = false" />
+    <InviteModal v-if="showInvites" @close="showInvites = false" />
+  </div>
+</template>

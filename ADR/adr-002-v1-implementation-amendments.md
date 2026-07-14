@@ -1,0 +1,104 @@
+# ADR-002 — v1 Implementation Amendments
+
+**Status:** Accepted (implemented in v1 scaffold)
+**Date:** 2026-07-14
+**Amends:** [chat-app-architecture-decisions.md](chat-app-architecture-decisions.md)
+
+The original ADR is sound at the stack level. Review surfaced gaps that bite chat apps
+specifically — message ordering, delivery semantics, reconnect sync, and auth-token
+lifecycle. This ADR records the concrete decisions made while building v1.
+
+## 1. Auth & token lifecycle (was unspecified)
+
+- **Short-lived access JWT (15 min) + rotating refresh tokens (30 days).** A single
+  long-lived JWT can't be revoked; refresh tokens are opaque random values stored
+  **hashed (SHA-256)** in Postgres and rotated on every use, so a stolen refresh token
+  is single-use and revocable.
+- **Password hashing: scrypt** (`node:crypto`, N=2^15, r=8, p=1) — OWASP-acceptable,
+  zero native-module build headaches (relevant for Windows dev + Alpine Docker).
+  Argon2id is a fine later swap; the hash string is self-describing (`scrypt$N$r$p$salt$hash`).
+- **Login/register/refresh are rate-limited** (per-IP). Invite-only doesn't stop
+  credential stuffing against the login endpoint.
+- **WebSocket auth**: access token passed at connect time and verified before the
+  socket joins the hub. Browsers can't set headers on WS upgrades; over WSS this is
+  acceptable for v1 (one-time WS tickets are the later hardening step).
+
+## 2. Data model fixes
+
+- **`messages.id` is a `bigint` identity**, not UUID: strictly increasing, which gives
+  free **keyset pagination** (`?before=<id>`) and cheap "sync everything since id X"
+  after a reconnect. Offset pagination is ruled out.
+- **Idempotent sends**: clients attach a `client_msg_id` (UUID); unique constraint
+  `(chat_id, sender_id, client_msg_id)` makes retries after a dropped connection safe —
+  no duplicate messages.
+- **`chats` gains `title` and `dm_key`**: the original model had no chat name, and no
+  way to prevent duplicate DMs. `dm_key` (sorted pair of user ids, unique) makes
+  "open DM with X" idempotent.
+- **`chat_members.last_read_message_id`** — unread counts and read tracking, which any
+  chat UI needs on day one.
+- **`invites` gain `expires_at` and `grants_admin`**; redemption runs in a transaction
+  with `SELECT … FOR UPDATE` so a code can't be redeemed twice concurrently.
+- **`messages` gain `content_type`, `edited_at`, `deleted_at`** — cheap now, painful to
+  retrofit; `content_type` also future-proofs for E2EE ciphertext (Phase 4) and media
+  pointers (Phase 2).
+- **`users.is_admin`** — the admin needs to mint invites through the API, not by hand-
+  editing the DB (original flow said "manual DB insert"; that stays possible via a CLI
+  script but isn't the primary path).
+
+## 3. Real-time & delivery semantics (was unspecified)
+
+- **`ws` over Socket.io** (decision the original ADR left open): Socket.io's fallbacks
+  and room abstraction aren't needed — Cloud Run supports WebSockets natively, and
+  fanout goes through Redis anyway. `ws` is smaller and protocol-transparent.
+- **Cloud Run closes WebSockets at its request timeout (max 60 min)** — this is a hard
+  platform behavior, so the client implements **auto-reconnect with exponential backoff
+  + jitter**, and the server sends protocol-level pings (30 s) to reap dead sockets.
+- **Reconnect sync**: after reconnecting, the client refetches chats and pages messages
+  `since` the last id it has — combined with idempotent sends, this gives at-least-once
+  delivery with client-side dedupe.
+- **Fanout**: the sending instance resolves recipient user ids and publishes one event
+  to Redis pub/sub; every instance delivers to its locally connected sockets. If
+  `REDIS_URL` is unset the hub falls back to an in-process bus (correct for
+  single-instance dev/deploys).
+- **Acks**: every send is acknowledged (`message.ack` with the canonical stored
+  message), so the client can reconcile optimistic UI.
+
+## 4. Operational gaps
+
+- **Migrations are versioned SQL files** applied by a tiny runner with a
+  `schema_migrations` table — no hand-run DDL.
+- **`/healthz`** endpoint (checks DB) for Cloud Run health checks.
+- **Structured logging** via Fastify's built-in pino.
+- **Config via env vars only** (12-factor); `JWT_SECRET` etc. go in GCP Secret Manager
+  in prod, `.env` locally. The server refuses to boot with the placeholder secret in
+  production.
+- **Docker Compose** for local Postgres + Redis so dev matches prod topology.
+- Cloud SQL: enable automated backups and require TLS (deploy-time config, noted here
+  so it isn't forgotten).
+
+## 5. Explicitly deferred (not gold-plating v1)
+
+- Email verification (invite-only makes it low-value), push notifications (v1.1 has
+  in-app desktop notifications only), one-time WS tickets, presence backed by Redis
+  TTL keys (v1 presence is best-effort broadcast), E2EE.
+
+## 6. v1.1 additions (2026-07-15)
+
+Implemented after the initial scaffold, same verification bar (smoke-tested e2e):
+
+- **Message edit & hard delete** — author-only. Deletes are **permanent**: the row is
+  removed from Postgres entirely — no tombstone, no retained content or metadata
+  (privacy decision; the only residual copies are in DB backups until they rotate).
+  Edits broadcast as `message.updated`, deletes as `message.deleted` carrying the
+  chat's new latest message for sidebar previews.
+- **Typing indicators** — ephemeral WS events, throttled client-side (2 s), never
+  persisted; TTL-expired on the client (3.5 s).
+- **Read receipts** — `markRead` broadcasts only when the position advances;
+  per-member read state (`memberReads`) rides on the chat DTO; UI shows "Seen" in DMs.
+- **Full-text search** — Postgres `tsvector` GIN index ('simple' config — no language
+  stemming), membership-scoped, deleted messages excluded; `?around=<id>` message
+  window enables jump-to-result, with live appends suspended while the view is
+  detached from the newest message ("Jump to latest" to reattach).
+- **Client niceties** — desktop notifications (only when the chat isn't focused),
+  unread count in the window title, day dividers, links rendered as anchors without
+  `v-html` (XSS-safe), auto-growing composer.

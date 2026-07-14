@@ -1,0 +1,114 @@
+// Wire DTOs (camelCase) and mappers from Postgres rows (snake_case).
+// messages.id is a Postgres bigint → node-pg returns it as a string; we map to
+// number (safe: chat volume will never approach 2^53).
+
+export interface UserDto {
+  id: string;
+  email: string;
+  displayName: string;
+  isAdmin: boolean;
+}
+
+export interface MemberDto {
+  id: string;
+  displayName: string;
+}
+
+export interface MessageDto {
+  id: number;
+  chatId: string;
+  senderId: string;
+  clientMsgId: string;
+  content: string;
+  contentType: string;
+  createdAt: string;
+  editedAt: string | null;
+}
+
+export interface LastMessageDto {
+  id: number;
+  senderId: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface ChatDto {
+  id: string;
+  isGroup: boolean;
+  title: string | null;
+  createdAt: string;
+  lastReadMessageId: number;
+  unreadCount: number;
+  lastMessage: LastMessageDto | null;
+  members: MemberDto[];
+  /** userId → last message id that member has read (read receipts). */
+  memberReads: Record<string, number>;
+}
+
+export interface UserRow {
+  id: string;
+  email: string;
+  password_hash: string;
+  display_name: string;
+  is_admin: boolean;
+  created_at: Date;
+}
+
+export function toUserDto(row: UserRow): UserDto {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.display_name,
+    isAdmin: row.is_admin,
+  };
+}
+
+export interface MessageRow {
+  id: string;
+  chat_id: string;
+  sender_id: string;
+  client_msg_id: string;
+  content: string;
+  content_type: string;
+  created_at: Date;
+  edited_at: Date | null;
+}
+
+export function toMessageDto(row: MessageRow): MessageDto {
+  return {
+    id: Number(row.id),
+    chatId: row.chat_id,
+    senderId: row.sender_id,
+    clientMsgId: row.client_msg_id,
+    content: row.content,
+    contentType: row.content_type,
+    createdAt: row.created_at.toISOString(),
+    editedAt: row.edited_at?.toISOString() ?? null,
+  };
+}
+
+export interface ChatRow {
+  id: string;
+  is_group: boolean;
+  title: string | null;
+  created_at: Date;
+  last_read_message_id: string;
+  unread_count: number;
+  last_message: LastMessageDto | null;
+  members: MemberDto[];
+  member_reads: Record<string, number> | null;
+}
+
+export function toChatDto(row: ChatRow): ChatDto {
+  return {
+    id: row.id,
+    isGroup: row.is_group,
+    title: row.title,
+    createdAt: row.created_at.toISOString(),
+    lastReadMessageId: Number(row.last_read_message_id),
+    unreadCount: row.unread_count,
+    lastMessage: row.last_message,
+    members: row.members ?? [],
+    memberReads: row.member_reads ?? {},
+  };
+}

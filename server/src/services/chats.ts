@@ -1,0 +1,139 @@
+import { query, withTransaction } from "../db.js";
+import { ApiError } from "../lib/errors.js";
+import { publish } from "../ws/pubsub.js";
+import { toChatDto, type ChatDto, type ChatRow } from "../types.js";
+
+// One SELECT serves both the chat list and single-chat fetch: chat + caller's
+// read state + unread count + last message + members, all in one round trip.
+const CHAT_SELECT = `
+select c.id, c.is_group, c.title, c.created_at,
+  cm.last_read_message_id,
+  (select count(*)::int from messages m
+     where m.chat_id = c.id
+       and m.id > cm.last_read_message_id
+       and m.sender_id <> cm.user_id) as unread_count,
+  (select json_build_object(
+       'id', m.id, 'senderId', m.sender_id,
+       'content', m.content, 'createdAt', m.created_at)
+     from messages m where m.chat_id = c.id
+     order by m.id desc limit 1) as last_message,
+  (select json_agg(json_build_object('id', u.id, 'displayName', u.display_name)
+                   order by u.display_name)
+     from chat_members cm2 join users u on u.id = cm2.user_id
+     where cm2.chat_id = c.id) as members,
+  (select json_object_agg(cm3.user_id, cm3.last_read_message_id)
+     from chat_members cm3 where cm3.chat_id = c.id) as member_reads
+from chats c
+join chat_members cm on cm.chat_id = c.id and cm.user_id = $1`;
+
+export async function getChatsForUser(userId: string): Promise<ChatDto[]> {
+  const res = await query<ChatRow>(
+    `${CHAT_SELECT}
+     order by coalesce((select max(m.id) from messages m where m.chat_id = c.id), 0) desc,
+              c.created_at desc`,
+    [userId],
+  );
+  return res.rows.map(toChatDto);
+}
+
+export async function getChatForUser(
+  chatId: string,
+  userId: string,
+): Promise<ChatDto | null> {
+  const res = await query<ChatRow>(`${CHAT_SELECT} where c.id = $2`, [userId, chatId]);
+  const row = res.rows[0];
+  return row ? toChatDto(row) : null;
+}
+
+export async function memberIds(chatId: string): Promise<string[]> {
+  const res = await query<{ user_id: string }>(
+    "select user_id from chat_members where chat_id = $1",
+    [chatId],
+  );
+  return res.rows.map((r) => r.user_id);
+}
+
+export async function assertMember(chatId: string, userId: string): Promise<void> {
+  const res = await query(
+    "select 1 from chat_members where chat_id = $1 and user_id = $2",
+    [chatId, userId],
+  );
+  if (!res.rowCount) throw new ApiError(403, "not a member of this chat");
+}
+
+async function assertUsersExist(ids: string[]): Promise<void> {
+  const res = await query<{ n: number }>(
+    "select count(*)::int as n from users where id = any($1::uuid[])",
+    [ids],
+  );
+  if (res.rows[0]!.n !== ids.length) throw new ApiError(404, "unknown user");
+}
+
+/** Per-recipient DTO so unread counts/read state are from their perspective. */
+async function publishChatCreated(chatId: string, recipientIds: string[]) {
+  for (const recipientId of recipientIds) {
+    const chat = await getChatForUser(chatId, recipientId);
+    if (chat) publish({ recipients: [recipientId], event: { type: "chat.created", chat } });
+  }
+}
+
+export async function createDm(
+  userId: string,
+  otherUserId: string,
+): Promise<{ chat: ChatDto; created: boolean }> {
+  if (userId === otherUserId) throw new ApiError(400, "cannot DM yourself");
+  await assertUsersExist([otherUserId]);
+
+  const dmKey = [userId, otherUserId].sort().join(":");
+  const { chatId, created } = await withTransaction(async (client) => {
+    const ins = await client.query<{ id: string }>(
+      `insert into chats (is_group, dm_key, created_by) values (false, $1, $2)
+       on conflict (dm_key) do nothing returning id`,
+      [dmKey, userId],
+    );
+    if (ins.rows[0]) {
+      await client.query(
+        "insert into chat_members (chat_id, user_id) values ($1, $2), ($1, $3)",
+        [ins.rows[0].id, userId, otherUserId],
+      );
+      return { chatId: ins.rows[0].id, created: true };
+    }
+    const existing = await client.query<{ id: string }>(
+      "select id from chats where dm_key = $1",
+      [dmKey],
+    );
+    return { chatId: existing.rows[0]!.id, created: false };
+  });
+
+  if (created) await publishChatCreated(chatId, [otherUserId]);
+  const chat = await getChatForUser(chatId, userId);
+  return { chat: chat!, created };
+}
+
+export async function createGroup(
+  userId: string,
+  title: string,
+  members: string[],
+): Promise<{ chat: ChatDto; created: boolean }> {
+  const ids = [...new Set([userId, ...members])];
+  await assertUsersExist(ids);
+
+  const chatId = await withTransaction(async (client) => {
+    const res = await client.query<{ id: string }>(
+      "insert into chats (is_group, title, created_by) values (true, $1, $2) returning id",
+      [title, userId],
+    );
+    const id = res.rows[0]!.id;
+    for (const memberId of ids) {
+      await client.query(
+        "insert into chat_members (chat_id, user_id) values ($1, $2)",
+        [id, memberId],
+      );
+    }
+    return id;
+  });
+
+  await publishChatCreated(chatId, ids.filter((id) => id !== userId));
+  const chat = await getChatForUser(chatId, userId);
+  return { chat: chat!, created: true };
+}

@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/* Design tokens — referenced as Tailwind utilities (bg-panel, text-dim, …). */
+@theme {
+  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+
+  --color-shell: #0f1117; /* app background */
+  --color-panel: #171a23; /* raised surfaces: sidebar, cards, modals */
+  --color-panel-2: #1e2230; /* hover / active surfaces */
+  --color-edge: #2a2f3e; /* borders */
+  --color-ink: #e6e8ee; /* primary text */
+  --color-dim: #8b91a3; /* secondary text */
+  --color-accent: #6366f1;
+  --color-accent-2: #7c7ff2;
+  --color-danger: #ef4444;
+  --color-online: #22c55e;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-shell font-sans text-[15px] leading-[1.45] text-ink antialiased;
+    color-scheme: dark;
+  }
+}
+
+/* Shared controls — utility classes still override these when composed. */
+@layer components {
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-[10px] bg-accent px-3.5 py-2 text-white transition-colors hover:bg-accent-2 disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  .btn-ghost {
+    @apply border border-edge bg-transparent text-dim hover:bg-panel-2 hover:text-ink;
+  }
+
+  .input {
+    @apply w-full rounded-[10px] border border-edge bg-shell px-3 py-2 text-ink outline-none placeholder:text-dim focus:border-accent;
+  }
+}
