@@ -3,7 +3,8 @@
 Private, invite-only chat for family and friends. Tauri + Vue 3 desktop client,
 Node/TypeScript backend (Fastify + WebSockets), PostgreSQL, Redis pub/sub.
 
-- Architecture: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
+- **Full architecture guide** (stack rationale, alternatives, AWS/GCP deployment): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Original ADR: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
 - Implementation decisions: [ADR/adr-002-v1-implementation-amendments.md](ADR/adr-002-v1-implementation-amendments.md)
 
 ```
