@@ -21,7 +21,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     trustProxy: true, // Cloud Run sits behind a proxy
   });
 
-  await app.register(cors, { origin: config.corsOrigins });
+  // Browsers preflight PUT/PATCH/DELETE; without listing them here the actual
+  // requests (edit, delete, E2EE key upload) are blocked client-side.
+  await app.register(cors, {
+    origin: config.corsOrigins,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  });
   await app.register(rateLimit, { global: false });
   await app.register(websocket);
   await app.register(authPlugin);

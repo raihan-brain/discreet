@@ -119,6 +119,23 @@ async function main(): Promise<void> {
   const health = await req("GET", "/healthz");
   ok("healthz", health.status === 200 && health.data.ok === true);
 
+  // -- CORS preflight -----------------------------------------------------
+  // Node fetch ignores CORS, but browsers don't: if PUT/PATCH/DELETE aren't in
+  // Access-Control-Allow-Methods, edit/delete/E2EE-key-upload silently fail in
+  // the app. This guards that regression (it once shipped and broke delete).
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    const pre = await fetch(`${BASE}/chats/x`, {
+      method: "OPTIONS",
+      headers: {
+        origin: "http://localhost:5173",
+        "access-control-request-method": method,
+        "access-control-request-headers": "authorization,content-type",
+      },
+    });
+    const allow = pre.headers.get("access-control-allow-methods") ?? "";
+    ok(`CORS preflight allows ${method}`, allow.toUpperCase().includes(method));
+  }
+
   // -- registration via invites ------------------------------------------
   const adminInvite = await dbInvite(true);
   const alice = await req("POST", "/auth/register", {
