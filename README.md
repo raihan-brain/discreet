@@ -3,8 +3,12 @@
 Private, invite-only chat for family and friends. Tauri + Vue 3 desktop client,
 Node/TypeScript backend (Fastify + WebSockets), PostgreSQL, Redis pub/sub.
 New chats are **end-to-end encrypted** (ECDH P-256 + AES-256-GCM, WebCrypto)
-whenever all members have keys — the server stores and relays ciphertext only.
-Threat model: [ADR-002 §7](ADR/adr-002-v1-implementation-amendments.md).
+whenever all members have keys — the server stores and relays ciphertext only,
+**including shared images**. Threat model: [ADR-002 §7](ADR/adr-002-v1-implementation-amendments.md).
+
+Features: text chat, image/screenshot sharing (paste, drag-drop, or attach),
+edit & permanent delete, typing indicators, read receipts, full-text search,
+desktop notifications — all real-time over WebSockets.
 
 - **Full architecture guide** (stack rationale, alternatives, AWS/GCP deployment): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Original ADR: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
@@ -65,7 +69,8 @@ send them privately (WhatsApp/SMS), one code per person.
 - `GET /chats` (with unread counts + last message) · `POST /chats` (`{type:"dm"}` idempotent, or `{type:"group"}`)
 - `GET /chats/:id/messages?before=|since=|around=&limit=` (keyset pagination / reconnect sync / jump-to-message)
 - `POST /chats/:id/messages` `{clientMsgId, content}` (idempotent) · `POST /chats/:id/read`
-- `PATCH /chats/:id/messages/:messageId` (author edit) · `DELETE …/:messageId` (author hard delete — row removed permanently)
+- `PATCH /chats/:id/messages/:messageId` (author edit) · `DELETE …/:messageId` (author hard delete — row + any attachment blob removed permanently)
+- `POST /chats/:id/attachments?mime=&encrypted=` (raw binary, ≤5 MB) · `GET /attachments/:id` (member-only) — image sharing, E2E-encrypted in encrypted chats
 - `GET /search?q=` — full-text search across the caller's chats
 - `GET /users` (incl. public keys) · `PUT/GET /me/keys` (E2EE key escrow, write-once) · `POST /admin/invites` · `GET /admin/invites` · `GET /healthz`
 - `GET /ws?token=` — events: `ready`, `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `typing`, `read`, `presence`; client sends `message.send`, `read`, `typing`, `ping`

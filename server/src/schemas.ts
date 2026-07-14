@@ -58,10 +58,27 @@ export const uploadKeysSchema = z.object({
 });
 
 export const contentTypeSchema = z
-  .enum(["text/plain", "application/x-e2ee"])
+  .enum([
+    "text/plain",
+    "application/x-e2ee",
+    // Attachment messages: content is a JSON descriptor (mime, dimensions,
+    // caption). The -e2ee variant means that descriptor is itself encrypted.
+    "application/x-attachment",
+    "application/x-e2ee-attachment",
+  ])
   .default("text/plain");
 
 export const chatIdParamsSchema = z.object({ id: z.string().uuid() });
+
+export const attachmentParamsSchema = z.object({ id: z.string().uuid() });
+
+export const uploadAttachmentQuerySchema = z.object({
+  mime: z.string().min(1).max(100),
+  encrypted: z
+    .enum(["0", "1", "true", "false"])
+    .transform((v) => v === "1" || v === "true")
+    .default("0"),
+});
 
 export const messageParamsSchema = z.object({
   id: z.string().uuid(),
@@ -89,6 +106,7 @@ export const sendMessageSchema = z.object({
   clientMsgId: z.string().uuid(),
   content: z.string().min(1).max(20_000),
   contentType: contentTypeSchema,
+  attachmentId: z.string().uuid().optional(),
 });
 
 export const markReadSchema = z.object({
@@ -108,6 +126,7 @@ export const clientEventSchema = z.discriminatedUnion("type", [
     clientMsgId: z.string().uuid(),
     content: z.string().min(1).max(20_000),
     contentType: contentTypeSchema,
+    attachmentId: z.string().uuid().optional(),
   }),
   z.object({
     type: z.literal("read"),

@@ -10,6 +10,7 @@ import { authRoutes } from "./routes/auth.js";
 import { keyRoutes } from "./routes/keys.js";
 import { userRoutes } from "./routes/users.js";
 import { chatRoutes } from "./routes/chats.js";
+import { attachmentRoutes } from "./routes/attachments.js";
 import { adminRoutes } from "./routes/admin.js";
 import { healthRoutes } from "./routes/health.js";
 import { wsRoutes } from "./ws/handler.js";
@@ -24,6 +25,13 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(rateLimit, { global: false });
   await app.register(websocket);
   await app.register(authPlugin);
+
+  // Raw binary parser for attachment uploads (the route sets its own bodyLimit).
+  app.addContentTypeParser(
+    "application/octet-stream",
+    { parseAs: "buffer", bodyLimit: config.maxAttachmentBytes + 4096 },
+    (_req, body, done) => done(null, body),
+  );
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
@@ -49,6 +57,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(keyRoutes);
   await app.register(userRoutes);
   await app.register(chatRoutes);
+  await app.register(attachmentRoutes);
   await app.register(adminRoutes, { prefix: "/admin" });
   await app.register(wsRoutes);
 

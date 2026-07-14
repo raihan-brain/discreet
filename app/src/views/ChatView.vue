@@ -78,10 +78,70 @@ function onComposerInput(): void {
   chat.sendTyping();
 }
 
-function send(): void {
+// -- image attachments --------------------------------------------------------
+const fileInput = ref<HTMLInputElement | null>(null);
+const pendingImage = ref<{ file: File; url: string } | null>(null);
+const uploadError = ref("");
+const dragOver = ref(false);
+const lightboxUrl = ref<string | null>(null);
+
+function stageImage(file: File): void {
+  if (!file.type.startsWith("image/")) {
+    uploadError.value = "Only image files are supported.";
+    return;
+  }
+  uploadError.value = "";
+  if (pendingImage.value) URL.revokeObjectURL(pendingImage.value.url);
+  pendingImage.value = { file, url: URL.createObjectURL(file) };
+}
+
+function onPickFile(e: Event): void {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (file) stageImage(file);
+  if (fileInput.value) fileInput.value.value = ""; // allow re-picking same file
+}
+
+function onPaste(e: ClipboardEvent): void {
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith("image/"));
+  if (item) {
+    const file = item.getAsFile();
+    if (file) {
+      e.preventDefault();
+      stageImage(file);
+    }
+  }
+}
+
+function onDrop(e: DragEvent): void {
+  dragOver.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (file) stageImage(file);
+}
+
+function clearPendingImage(): void {
+  if (pendingImage.value) URL.revokeObjectURL(pendingImage.value.url);
+  pendingImage.value = null;
+}
+
+async function send(): Promise<void> {
   const text = draft.value;
+  const image = pendingImage.value;
+  if (!text.trim() && !image) return;
+
   draft.value = "";
   if (composer.value) composer.value.style.height = "auto";
+
+  if (image) {
+    pendingImage.value = null;
+    try {
+      await chat.sendImage(image.file, text);
+    } catch (err) {
+      uploadError.value = err instanceof Error ? err.message : "failed to send image";
+    } finally {
+      URL.revokeObjectURL(image.url);
+    }
+    return;
+  }
   void chat.sendMessage(text);
 }
 
@@ -253,6 +313,10 @@ const typingLabel = computed(() => {
         <div
           ref="scroller"
           class="relative flex flex-1 flex-col gap-2.5 overflow-y-auto p-4.5"
+          :class="{ 'ring-2 ring-accent ring-inset': dragOver }"
+          @dragover.prevent="dragOver = true"
+          @dragleave="dragOver = false"
+          @drop.prevent="onDrop"
         >
           <button
             v-if="chat.hasOlderByChat[chat.activeChat.id]"
@@ -275,6 +339,7 @@ const typingLabel = computed(() => {
                 :own="item.message.senderId === auth.user?.id"
                 :sender-name="senderName(item.message.senderId)"
                 :highlighted="item.message.id === chat.highlightMessageId"
+                @open="lightboxUrl = $event"
               />
               <span
                 v-if="
@@ -304,8 +369,37 @@ const typingLabel = computed(() => {
             🔒 This chat is encrypted and can't be unlocked on this device — sign
             out and back in to restore your encryption keys.
           </p>
+
+          <!-- staged image preview -->
+          <div v-if="pendingImage" class="mb-2 flex items-center gap-2">
+            <img :src="pendingImage.url" class="h-16 w-16 rounded-lg border border-edge object-cover" alt="pending" />
+            <span class="text-xs text-dim">
+              Image ready — add a caption (optional) and press Send.
+              <span v-if="chat.activeChat.isEncrypted" class="text-online">🔒 encrypted</span>
+            </span>
+            <button class="btn btn-ghost ml-auto px-2 py-1 text-xs" @click="clearPendingImage">
+              Remove
+            </button>
+          </div>
+          <p v-if="uploadError" class="pb-1 text-xs text-danger">{{ uploadError }}</p>
+
           <p class="h-5 text-xs text-dim">{{ typingLabel }}</p>
           <div class="flex items-end gap-2.5">
+            <input
+              ref="fileInput"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="onPickFile"
+            />
+            <button
+              class="btn btn-ghost px-3"
+              title="Attach image"
+              :disabled="chat.activeChatLocked"
+              @click="fileInput?.click()"
+            >
+              📎
+            </button>
             <textarea
               ref="composer"
               v-model="draft"
@@ -313,13 +407,14 @@ const typingLabel = computed(() => {
               rows="1"
               maxlength="8000"
               :disabled="chat.activeChatLocked"
-              placeholder="Type a message…"
+              :placeholder="pendingImage ? 'Add a caption…' : 'Type a message…  (paste or drag an image)'"
               @input="onComposerInput"
+              @paste="onPaste"
               @keydown.enter.exact.prevent="send"
             />
             <button
               class="btn"
-              :disabled="!draft.trim() || chat.activeChatLocked"
+              :disabled="(!draft.trim() && !pendingImage) || chat.activeChatLocked"
               @click="send"
             >
               Send
@@ -335,5 +430,18 @@ const typingLabel = computed(() => {
 
     <NewChatModal v-if="showNewChat" @close="showNewChat = false" />
     <InviteModal v-if="showInvites" @close="showInvites = false" />
+
+    <!-- full-size image lightbox -->
+    <div
+      v-if="lightboxUrl"
+      class="fixed inset-0 z-20 grid place-items-center bg-black/80 p-8"
+      @click="lightboxUrl = null"
+    >
+      <img
+        :src="lightboxUrl"
+        class="max-h-full max-w-full rounded-lg object-contain"
+        alt="shared image"
+      />
+    </div>
   </div>
 </template>

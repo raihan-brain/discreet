@@ -21,14 +21,27 @@ export interface MessageDto {
   contentType: string;
   createdAt: string;
   editedAt: string | null;
+  attachmentId: string | null;
   /** Client-only: true while awaiting the server ack. */
   pending?: boolean;
+  /** Client-only: object URL for the sender's own optimistic image preview. */
+  localPreviewUrl?: string;
+}
+
+/** Decrypted (or plaintext) descriptor carried in an attachment message's content. */
+export interface AttachmentDescriptor {
+  mime: string;
+  width: number;
+  height: number;
+  name?: string;
+  caption?: string;
 }
 
 export interface LastMessageDto {
   id: number;
   senderId: string;
   content: string;
+  contentType: string;
   createdAt: string;
 }
 
@@ -79,6 +92,7 @@ export type ClientEvent =
       clientMsgId: string;
       content: string;
       contentType?: string;
+      attachmentId?: string;
     }
   | { type: "read"; chatId: string; lastReadMessageId: number }
   | { type: "typing"; chatId: string }

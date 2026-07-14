@@ -1,6 +1,7 @@
 import { query } from "../db.js";
 import { ApiError } from "../lib/errors.js";
 import { publish } from "../ws/pubsub.js";
+import { claimAttachment, deleteAttachment } from "./attachments.js";
 import { assertMember, memberIds } from "./chats.js";
 import {
   toMessageDto,
@@ -15,15 +16,17 @@ export async function sendMessage(
   clientMsgId: string,
   content: string,
   contentType = "text/plain",
+  attachmentId?: string,
 ): Promise<{ message: MessageDto; duplicate: boolean }> {
   await assertMember(chatId, senderId);
+  if (attachmentId) await claimAttachment(senderId, chatId, attachmentId);
 
   const inserted = await query<MessageRow>(
-    `insert into messages (chat_id, sender_id, client_msg_id, content, content_type)
-     values ($1, $2, $3, $4, $5)
+    `insert into messages (chat_id, sender_id, client_msg_id, content, content_type, attachment_id)
+     values ($1, $2, $3, $4, $5, $6)
      on conflict (chat_id, sender_id, client_msg_id) do nothing
      returning *`,
-    [chatId, senderId, clientMsgId, content, contentType],
+    [chatId, senderId, clientMsgId, content, contentType, attachmentId ?? null],
   );
 
   let row = inserted.rows[0];
@@ -151,11 +154,15 @@ export async function deleteMessage(
   chatId: string,
   messageId: number,
 ): Promise<{ lastMessage: LastMessageDto | null }> {
-  const res = await query(
-    "delete from messages where id = $1 and chat_id = $2 and sender_id = $3",
+  const res = await query<{ attachment_id: string | null }>(
+    `delete from messages where id = $1 and chat_id = $2 and sender_id = $3
+     returning attachment_id`,
     [messageId, chatId, userId],
   );
   if (!res.rowCount) throw new ApiError(404, "message not found");
+  // Purge the blob too — hard delete means the image is gone, not just unlinked.
+  const attachmentId = res.rows[0]?.attachment_id;
+  if (attachmentId) await deleteAttachment(attachmentId);
 
   const last = await query<MessageRow>(
     "select * from messages where chat_id = $1 order by id desc limit 1",
@@ -167,6 +174,7 @@ export async function deleteMessage(
         id: Number(row.id),
         senderId: row.sender_id,
         content: row.content,
+        contentType: row.content_type,
         createdAt: row.created_at.toISOString(),
       }
     : null;
@@ -187,7 +195,8 @@ export async function searchMessages(
   const res = await query<MessageRow>(
     `select m.* from messages m
      join chat_members cm on cm.chat_id = m.chat_id and cm.user_id = $1
-     where to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $2)
+     where m.content_type = 'text/plain'
+       and to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $2)
      order by m.id desc limit $3`,
     [userId, q, limit],
   );

@@ -107,3 +107,33 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   }
   return res.json() as Promise<T>;
 }
+
+function authHeaders(): Record<string, string> {
+  return accessToken ? { authorization: `Bearer ${accessToken}` } : {};
+}
+
+/** POST raw binary (attachment upload) with refresh-on-401. */
+export async function apiUpload<T>(path: string, bytes: ArrayBuffer): Promise<T> {
+  const send = () =>
+    fetch(`${BASE}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", ...authHeaders() },
+      body: bytes,
+    });
+  let res = await send();
+  if (res.status === 401 && refreshToken && (await tryRefresh())) res = await send();
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ApiRequestError(res.status, data.error ?? `upload failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** GET binary (attachment download) as a Blob, with refresh-on-401. */
+export async function apiBlob(path: string): Promise<Blob> {
+  const send = () => fetch(`${BASE}${path}`, { headers: authHeaders() });
+  let res = await send();
+  if (res.status === 401 && refreshToken && (await tryRefresh())) res = await send();
+  if (!res.ok) throw new ApiRequestError(res.status, `download failed (${res.status})`);
+  return res.blob();
+}

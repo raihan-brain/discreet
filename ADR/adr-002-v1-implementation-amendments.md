@@ -144,3 +144,39 @@ reading the raw `messages` row).
 
 Chats created before a member had keys stay plaintext (marked in the UI); the "new
 chat" dialog states clearly whether the chat will be encrypted.
+
+## 8. Image sharing (v1.3, 2026-07-15)
+
+Phase 2 of the roadmap (media sharing), built to the same bar and — crucially —
+**end-to-end encrypted in encrypted chats**, so the server never sees the image.
+
+**Storage.** Blob bytes live behind a pluggable `BlobStore` interface
+(`server/src/lib/blobStore.ts`); the default `LocalBlobStore` writes to
+`STORAGE_DIR` (a two-char-sharded directory tree). An S3/GCS implementation is a
+drop-in — nothing else in the app touches storage. **Note for Cloud Run**: the
+container filesystem is ephemeral, so a real deploy needs a mounted volume or an
+object-store BlobStore. Only metadata (mime, size, encrypted flag, storage key)
+is in Postgres (`attachments` table); a `messages.attachment_id` FK links them
+1:1 (partial unique index).
+
+**Flow.** Client downscales oversized images (canvas re-encode to JPEG, long edge
+≤ 2048px) to fit the 5 MB limit, then:
+
+- *Encrypted chat*: encrypt the bytes with the **chat key** (AES-GCM, `iv‖ct`),
+  upload as `application/octet-stream`; the image descriptor (real mime,
+  dimensions, caption) travels as the message content, itself encrypted
+  (`application/x-e2ee-attachment`). The server stores and serves only
+  ciphertext; recipients download and decrypt client-side to an object URL.
+- *Plaintext chat*: bytes uploaded as-is (mime allow-listed to png/jpeg/gif/webp);
+  descriptor is plain JSON (`application/x-attachment`).
+
+**Guarantees (all smoke-tested):** uploads/downloads are membership-checked;
+non-image mimes are rejected in plaintext chats; the stored blob for an encrypted
+chat contains no plaintext pixels; **hard-deleting a message also deletes its
+blob** (privacy — consistent with §6); downloads set `nosniff` + `inline` and
+encrypted blobs are always typed `application/octet-stream` so they can't be
+served as active content. Attachment messages are excluded from full-text search.
+
+**Limits / deferred:** images only (not arbitrary files); no server-side
+thumbnails (can't thumbnail ciphertext server-side anyway — clients render scaled);
+orphaned attachments (uploaded but never sent) aren't swept yet.

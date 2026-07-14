@@ -16,8 +16,8 @@ select c.id, c.is_group, c.title, c.created_at, c.is_encrypted,
        and m.id > cm.last_read_message_id
        and m.sender_id <> cm.user_id) as unread_count,
   (select json_build_object(
-       'id', m.id, 'senderId', m.sender_id,
-       'content', m.content, 'createdAt', m.created_at)
+       'id', m.id, 'senderId', m.sender_id, 'content', m.content,
+       'contentType', m.content_type, 'createdAt', m.created_at)
      from messages m where m.chat_id = c.id
      order by m.id desc limit 1) as last_message,
   (select json_agg(json_build_object('id', u.id, 'displayName', u.display_name)

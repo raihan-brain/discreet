@@ -49,6 +49,7 @@ export async function wsRoutes(app: FastifyInstance): Promise<void> {
               event.clientMsgId,
               event.content,
               event.contentType,
+              event.attachmentId,
             );
             send(socket, { type: "message.ack", clientMsgId: event.clientMsgId, message });
             break;

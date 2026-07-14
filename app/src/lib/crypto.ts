@@ -179,3 +179,27 @@ export async function decryptText(chatKey: CryptoKey, payload: string): Promise<
   );
   return td.decode(plain);
 }
+
+// Binary variants for attachments. Layout is iv(12) || ciphertext, so a blob
+// is self-contained — no separate IV to track.
+export async function encryptBytes(
+  chatKey: CryptoKey,
+  bytes: ArrayBuffer,
+): Promise<ArrayBuffer> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, chatKey, bytes));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv, 0);
+  out.set(ct, iv.length);
+  return out.buffer;
+}
+
+export async function decryptBytes(
+  chatKey: CryptoKey,
+  blob: ArrayBuffer,
+): Promise<ArrayBuffer> {
+  const all = new Uint8Array(blob);
+  const iv = all.subarray(0, 12);
+  const ct = all.subarray(12);
+  return subtle.decrypt({ name: "AES-GCM", iv }, chatKey, ct);
+}

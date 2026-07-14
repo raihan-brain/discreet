@@ -421,8 +421,14 @@ Current headroom and the order in which knobs get turned:
    heaviest and is replica-friendly.
 5. **Beyond** (not designed yet, deliberately): message table partitioning by
    chat/time, presence in Redis TTL keys instead of broadcast, an SFU
-   (LiveKit) for calls, GCS/S3 + signed URLs for media (phase 2 of the
-   roadmap).
+   (LiveKit) for calls.
+
+**Media/images (shipped, v1.3):** image sharing is done via a pluggable
+`BlobStore` (local disk by default; S3/GCS is a drop-in). Images in encrypted
+chats are themselves end-to-end encrypted with the chat key — the server stores
+ciphertext blobs and metadata only. See ADR-002 §8. The one deploy caveat: on
+Cloud Run's ephemeral disk, point `STORAGE_DIR` at a mounted volume or swap in
+an object-store BlobStore.
 
 Known single-writer ceiling: Postgres. At family-and-friends scale this is
 irrelevant; at Discord scale you shard — and the fact that messages are

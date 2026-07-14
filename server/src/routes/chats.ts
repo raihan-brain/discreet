@@ -52,6 +52,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       body.clientMsgId,
       body.content,
       body.contentType,
+      body.attachmentId,
     );
     reply.code(duplicate ? 200 : 201);
     return { message };

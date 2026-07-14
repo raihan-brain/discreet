@@ -1,13 +1,43 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api } from "../lib/api.js";
+import { api, apiBlob, apiUpload } from "../lib/api.js";
 import { ChatSocket } from "../lib/ws.js";
-import { decryptText, E2EE_CONTENT_TYPE, encryptText, unwrapChatKey } from "../lib/crypto.js";
+import {
+  decryptBytes,
+  decryptText,
+  E2EE_CONTENT_TYPE,
+  encryptBytes,
+  encryptText,
+  unwrapChatKey,
+} from "../lib/crypto.js";
+import { prepareImage } from "../lib/images.js";
 import { getLocalPrivateKeyJwk } from "../lib/e2ee.js";
-import type { ChatDto, LastMessageDto, MessageDto, ServerEvent } from "../types.js";
+import type {
+  AttachmentDescriptor,
+  ChatDto,
+  LastMessageDto,
+  MessageDto,
+  ServerEvent,
+} from "../types.js";
 import { useAuthStore } from "./auth.js";
 
 const LOCKED_PLACEHOLDER = "🔒 Encrypted message (unable to decrypt on this device)";
+
+// Message content types (mirror server/src/schemas.ts).
+const CT = {
+  text: "text/plain",
+  e2eeText: E2EE_CONTENT_TYPE, // application/x-e2ee
+  attach: "application/x-attachment",
+  e2eeAttach: "application/x-e2ee-attachment",
+} as const;
+const isEncryptedType = (t: string) => t === CT.e2eeText || t === CT.e2eeAttach;
+const isAttachmentType = (t: string) => t === CT.attach || t === CT.e2eeAttach;
+
+/** Short sidebar-preview text for any message. */
+export function previewText(contentType: string, content: string): string {
+  if (isAttachmentType(contentType)) return "📷 Photo";
+  return content;
+}
 
 const PAGE_SIZE = 50;
 const TYPING_TTL_MS = 3500;
@@ -45,22 +75,26 @@ export const useChatStore = defineStore("chat", () => {
     return cached;
   }
 
-  /** Decrypt an inbound message in place (no-op for plaintext messages). */
+  /**
+   * Decrypt an inbound message's content in place (no-op for plaintext). Works
+   * for both encrypted text and encrypted attachment descriptors — after this,
+   * `content` holds plaintext (text) or descriptor JSON (attachment).
+   */
   async function decryptInbound(
     message: MessageDto,
     chat?: ChatDto,
   ): Promise<MessageDto> {
-    if (message.contentType !== E2EE_CONTENT_TYPE) return message;
+    if (!isEncryptedType(message.contentType)) return message;
     const target = chat ?? chats.value.find((c) => c.id === message.chatId);
     const key = target ? await chatKeyFor(target) : null;
     if (!key) {
-      message.content = LOCKED_PLACEHOLDER;
-      return message;
+      if (!isAttachmentType(message.contentType)) message.content = LOCKED_PLACEHOLDER;
+      return message; // attachment: leave content, rendering shows a locked tile
     }
     try {
       message.content = await decryptText(key, message.content);
     } catch {
-      message.content = LOCKED_PLACEHOLDER;
+      if (!isAttachmentType(message.contentType)) message.content = LOCKED_PLACEHOLDER;
     }
     return message;
   }
@@ -69,6 +103,54 @@ export const useChatStore = defineStore("chat", () => {
     const chat = chats.value.find((c) => c.id === chatId);
     await Promise.all(messages.map((m) => decryptInbound(m, chat)));
     return messages;
+  }
+
+  // --- attachments ---------------------------------------------------------
+  // Object URLs are cached per attachment id so re-renders don't refetch, and
+  // revoked on teardown.
+  const attachmentUrlCache = new Map<string, Promise<string | null>>();
+  const localPreviewUrls = new Set<string>(); // sender-side optimistic previews
+
+  /** Parsed image descriptor for an attachment message, or null. */
+  function descriptorFor(message: MessageDto): AttachmentDescriptor | null {
+    if (!isAttachmentType(message.contentType)) return null;
+    try {
+      return JSON.parse(message.content) as AttachmentDescriptor;
+    } catch {
+      return null; // still-encrypted (locked device) or malformed
+    }
+  }
+
+  /**
+   * Resolve a displayable object URL for a message's image: download the blob,
+   * decrypt it if the chat is encrypted, and cache the result.
+   */
+  function attachmentUrl(message: MessageDto): Promise<string | null> {
+    if (message.localPreviewUrl) return Promise.resolve(message.localPreviewUrl);
+    const id = message.attachmentId;
+    const descriptor = descriptorFor(message);
+    if (!id || !descriptor) return Promise.resolve(null);
+
+    let cached = attachmentUrlCache.get(id);
+    if (!cached) {
+      cached = (async () => {
+        try {
+          const blob = await apiBlob(`/attachments/${id}`);
+          const chat = chats.value.find((c) => c.id === message.chatId);
+          let bytes = await blob.arrayBuffer();
+          if (chat?.isEncrypted) {
+            const key = await chatKeyFor(chat);
+            if (!key) return null;
+            bytes = await decryptBytes(key, bytes);
+          }
+          return URL.createObjectURL(new Blob([bytes], { type: descriptor.mime }));
+        } catch {
+          return null;
+        }
+      })();
+      attachmentUrlCache.set(id, cached);
+    }
+    return cached;
   }
 
   const activeChat = computed(
@@ -127,13 +209,19 @@ export const useChatStore = defineStore("chat", () => {
   async function loadChats(): Promise<void> {
     const res = await api<{ chats: ChatDto[] }>("GET", "/chats");
     // Sidebar previews of encrypted chats arrive as ciphertext — decrypt them.
+    // Image messages render as "📷 Photo" (never their descriptor JSON).
     await Promise.all(
       res.chats.map(async (c) => {
-        if (!c.isEncrypted || !c.lastMessage) return;
-        const key = await chatKeyFor(c);
-        c.lastMessage.content = key
-          ? await decryptText(key, c.lastMessage.content).catch(() => "🔒")
-          : "🔒 Encrypted message";
+        const lm = c.lastMessage;
+        if (!lm) return;
+        if (isAttachmentType(lm.contentType)) {
+          lm.content = "📷 Photo";
+        } else if (c.isEncrypted) {
+          const key = await chatKeyFor(c);
+          lm.content = key
+            ? await decryptText(key, lm.content).catch(() => "🔒")
+            : "🔒 Encrypted message";
+        }
       }),
     );
     chats.value = res.chats;
@@ -236,6 +324,57 @@ export const useChatStore = defineStore("chat", () => {
     if (socket?.send({ type: "typing", chatId })) lastTypingSentAt[chatId] = now;
   }
 
+  function makeOptimistic(
+    chatId: string,
+    content: string,
+    contentType: string,
+    extra?: Partial<MessageDto>,
+  ): MessageDto {
+    return {
+      id: Number.MAX_SAFE_INTEGER, // sorts last; replaced by the ack
+      chatId,
+      senderId: auth.user!.id,
+      clientMsgId: crypto.randomUUID(),
+      content,
+      contentType,
+      createdAt: new Date().toISOString(),
+      editedAt: null,
+      attachmentId: null,
+      pending: true,
+      ...extra,
+    };
+  }
+
+  /** Send an already-pushed optimistic message over WS, falling back to REST. */
+  async function dispatchMessage(
+    chatId: string,
+    optimistic: MessageDto,
+    wireContent: string,
+    contentType: string,
+    attachmentId?: string,
+  ): Promise<void> {
+    const sentViaWs = socket?.send({
+      type: "message.send",
+      chatId,
+      clientMsgId: optimistic.clientMsgId,
+      content: wireContent,
+      contentType,
+      attachmentId,
+    });
+    if (!sentViaWs) {
+      try {
+        const res = await api<{ message: MessageDto }>(
+          "POST",
+          `/chats/${chatId}/messages`,
+          { clientMsgId: optimistic.clientMsgId, content: wireContent, contentType, attachmentId },
+        );
+        resolvePending(await decryptInbound(res.message));
+      } catch {
+        // leave it pending; reconnect sync will reconcile or the user retries
+      }
+    }
+  }
+
   async function sendMessage(content: string): Promise<void> {
     const chatId = activeChatId.value;
     const chat = activeChat.value;
@@ -244,46 +383,74 @@ export const useChatStore = defineStore("chat", () => {
 
     // Encrypted chat: ciphertext on the wire, plaintext in the local UI.
     let wireContent = plaintext;
-    let contentType = "text/plain";
+    let contentType: string = CT.text;
     if (chat.isEncrypted) {
       const key = await chatKeyFor(chat);
       if (!key) return; // locked on this device — composer is disabled anyway
       wireContent = await encryptText(key, plaintext);
-      contentType = E2EE_CONTENT_TYPE;
+      contentType = CT.e2eeText;
     }
 
-    const clientMsgId = crypto.randomUUID();
-    const optimistic: MessageDto = {
-      id: Number.MAX_SAFE_INTEGER, // sorts last; replaced by the ack
-      chatId,
-      senderId: auth.user!.id,
-      clientMsgId,
-      content: plaintext,
-      contentType,
-      createdAt: new Date().toISOString(),
-      editedAt: null,
-      pending: true,
+    const optimistic = makeOptimistic(chatId, plaintext, contentType);
+    (messagesByChat.value[chatId] ??= []).push(optimistic);
+    await dispatchMessage(chatId, optimistic, wireContent, contentType);
+  }
+
+  /**
+   * Attach and send an image. Bytes are downscaled to fit the size limit, then
+   * (for encrypted chats) encrypted with the chat key before upload — the
+   * server only ever stores ciphertext. The descriptor (mime/size/caption) is
+   * carried as the message content, itself encrypted in encrypted chats.
+   */
+  async function sendImage(file: File, caption?: string): Promise<void> {
+    const chatId = activeChatId.value;
+    const chat = activeChat.value;
+    if (!chatId || !chat) return;
+
+    const encrypted = chat.isEncrypted;
+    const key = encrypted ? await chatKeyFor(chat) : null;
+    if (encrypted && !key) return; // locked device
+
+    const img = await prepareImage(file);
+    const descriptor: AttachmentDescriptor = {
+      mime: img.mime,
+      width: img.width,
+      height: img.height,
+      name: img.name,
+      ...(caption?.trim() ? { caption: caption.trim() } : {}),
     };
+    const descriptorJson = JSON.stringify(descriptor);
+    const contentType = encrypted ? CT.e2eeAttach : CT.attach;
+
+    // Show a local preview immediately (before upload finishes).
+    const localUrl = URL.createObjectURL(new Blob([img.bytes], { type: img.mime }));
+    localPreviewUrls.add(localUrl);
+    const optimistic = makeOptimistic(chatId, descriptorJson, contentType, {
+      localPreviewUrl: localUrl,
+    });
     (messagesByChat.value[chatId] ??= []).push(optimistic);
 
-    const sentViaWs = socket?.send({
-      type: "message.send",
-      chatId,
-      clientMsgId,
-      content: wireContent,
-      contentType,
-    });
-    if (!sentViaWs) {
-      try {
-        const res = await api<{ message: MessageDto }>(
-          "POST",
-          `/chats/${chatId}/messages`,
-          { clientMsgId, content: wireContent, contentType },
-        );
-        resolvePending(await decryptInbound(res.message));
-      } catch {
-        // leave it pending; reconnect sync will reconcile or the user retries
-      }
+    try {
+      const uploadBytes = encrypted ? await encryptBytes(key!, img.bytes) : img.bytes;
+      const uploadMime = encrypted ? "application/octet-stream" : img.mime;
+      const up = await apiUpload<{ id: string }>(
+        `/chats/${chatId}/attachments?mime=${encodeURIComponent(uploadMime)}&encrypted=${encrypted ? 1 : 0}`,
+        uploadBytes,
+      );
+      // Seed the cache so the acked (server) message renders without a refetch.
+      attachmentUrlCache.set(up.id, Promise.resolve(localUrl));
+      optimistic.attachmentId = up.id;
+
+      const wireContent = encrypted ? await encryptText(key!, descriptorJson) : descriptorJson;
+      await dispatchMessage(chatId, optimistic, wireContent, contentType, up.id);
+    } catch (err) {
+      // Upload/send failed — drop the optimistic message and free the preview.
+      const list = messagesByChat.value[chatId];
+      const idx = list?.findIndex((m) => m.clientMsgId === optimistic.clientMsgId) ?? -1;
+      if (list && idx !== -1) list.splice(idx, 1);
+      URL.revokeObjectURL(localUrl);
+      localPreviewUrls.delete(localUrl);
+      throw err;
     }
   }
 
@@ -356,6 +523,7 @@ export const useChatStore = defineStore("chat", () => {
     const chat = chats.value.find((c) => c.id === chatId);
     if (!chat) return;
     if (!chat.lastMessage || chat.lastMessage.id <= messageId || lastMessage === null) {
+      if (lastMessage) lastMessage.content = previewText(lastMessage.contentType, lastMessage.content);
       chat.lastMessage = lastMessage;
     }
     // Best-effort unread correction if the deleted message hadn't been read.
@@ -373,7 +541,8 @@ export const useChatStore = defineStore("chat", () => {
     chat.lastMessage = {
       id: message.id,
       senderId: message.senderId,
-      content: message.content,
+      content: previewText(message.contentType, message.content),
+      contentType: message.contentType,
       createdAt: message.createdAt,
     };
     if (message.chatId === activeChatId.value && !activeChatDetached.value) {
@@ -398,8 +567,9 @@ export const useChatStore = defineStore("chat", () => {
     const sender =
       chat?.members.find((m) => m.id === message.senderId)?.displayName ?? "Someone";
     const title = chat?.isGroup ? `${sender} · ${chat.title ?? "Group"}` : sender;
+    const body = previewText(message.contentType, message.content).slice(0, 140);
     try {
-      new Notification(title, { body: message.content.slice(0, 140), silent: false });
+      new Notification(title, { body, silent: false });
     } catch {
       // notification constructor can throw on some platforms — never fatal
     }
@@ -536,6 +706,13 @@ export const useChatStore = defineStore("chat", () => {
     socket = null;
     connected.value = false;
     chatKeyCache.clear();
+    // Free image object URLs (both downloaded and local previews).
+    for (const p of attachmentUrlCache.values()) {
+      void p.then((url) => url && URL.revokeObjectURL(url)).catch(() => {});
+    }
+    for (const url of localPreviewUrls) URL.revokeObjectURL(url);
+    attachmentUrlCache.clear();
+    localPreviewUrls.clear();
     chats.value = [];
     messagesByChat.value = {};
     hasOlderByChat.value = {};
@@ -569,10 +746,14 @@ export const useChatStore = defineStore("chat", () => {
     jumpToLatest,
     loadOlder,
     sendMessage,
+    sendImage,
     sendTyping,
     editMessage,
     deleteMessage,
     searchMessages,
+    descriptorFor,
+    attachmentUrl,
+    isAttachmentMessage: (m: MessageDto) => isAttachmentType(m.contentType),
     markActiveChatRead,
     init,
     teardown,

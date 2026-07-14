@@ -1,3 +1,5 @@
+import path from "node:path";
+
 const env = process.env;
 
 const DEV_SECRET = "dev-secret-change-me";
@@ -14,6 +16,10 @@ export const config = {
   corsOrigins: env.CORS_ORIGIN
     ? env.CORS_ORIGIN.split(",").map((o) => o.trim())
     : true, // dev default: reflect any origin
+  // Attachment blob storage. Local disk by default; on ephemeral hosts (Cloud
+  // Run) point STORAGE_DIR at a mounted volume or swap in an S3/GCS BlobStore.
+  storageDir: env.STORAGE_DIR ?? path.resolve(process.cwd(), "data/attachments"),
+  maxAttachmentBytes: Number(env.MAX_ATTACHMENT_BYTES ?? 5 * 1024 * 1024),
 };
 
 if (config.isProd && config.jwtSecret === DEV_SECRET) {

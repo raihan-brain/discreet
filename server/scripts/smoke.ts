@@ -502,6 +502,87 @@ async function main(): Promise<void> {
   ok("ciphertext at rest in Postgres",
     atRest.rows[0].content_type === "application/x-e2ee" && !atRest.rows[0].content.includes("cake"));
 
+  // -- image attachments --------------------------------------------------------
+  const uploadBytes = async (
+    path: string,
+    bytes: Uint8Array,
+    token: string,
+  ): Promise<{ status: number; data: any }> => {
+    const res = await fetch(`${BASE}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", authorization: `Bearer ${token}` },
+      body: bytes,
+    });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+  const downloadBytes = async (path: string, token: string) => {
+    const res = await fetch(`${BASE}${path}`, { headers: { authorization: `Bearer ${token}` } });
+    return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
+  };
+  const encBytes = async (k: CKey, data: Uint8Array): Promise<Uint8Array> => {
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, k, data));
+    return new Uint8Array([...iv, ...ct]);
+  };
+  const decBytes = async (k: CKey, blob: Uint8Array): Promise<Uint8Array> =>
+    new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: blob.subarray(0, 12) }, k, blob.subarray(12)));
+
+  // A "screenshot": recognizable plaintext bytes so we can prove they never
+  // appear on the wire or at rest in an encrypted chat.
+  const secret = "TOP-SECRET-PIXELS";
+  const imageBytes = new Uint8Array(2000);
+  imageBytes.set(new TextEncoder().encode(secret), 0);
+  const chatId2: string = secretChat.data.chat.id;
+
+  // encrypted upload (client encrypts with the chat key first)
+  const cipherBlob = await encBytes(secretKey, imageBytes);
+  const up = await uploadBytes(
+    `/chats/${chatId2}/attachments?mime=application/octet-stream&encrypted=1`,
+    cipherBlob, aliceToken);
+  ok("encrypted image uploads", up.status === 201 && typeof up.data.id === "string");
+
+  // send the attachment message (encrypted descriptor)
+  const descriptor = JSON.stringify({ mime: "image/png", width: 40, height: 50, name: "s.png" });
+  const imgMsg = await req("POST", `/chats/${chatId2}/messages`, {
+    clientMsgId: globalThis.crypto.randomUUID(),
+    content: await encText(secretKey, descriptor),
+    contentType: "application/x-e2ee-attachment",
+    attachmentId: up.data.id,
+  }, aliceToken);
+  ok("attachment message accepted", imgMsg.status === 201 && imgMsg.data.message.attachmentId === up.data.id);
+  const imgEvt = await wsBob.nextOfType("message.new");
+  ok("recipient notified of image message", imgEvt.message.attachmentId === up.data.id);
+
+  // recipient downloads + decrypts back to the original bytes
+  const dl = await downloadBytes(`/attachments/${up.data.id}`, bobToken);
+  ok("member downloads blob", dl.status === 200);
+  ok("stored blob is ciphertext (secret pixels not present)",
+    !Buffer.from(dl.bytes).toString("latin1").includes(secret));
+  const recovered = await decBytes(secretKey, dl.bytes);
+  ok("recipient decrypts image to original bytes",
+    Buffer.from(recovered).toString("latin1").startsWith(secret));
+
+  // the blob on disk is ciphertext too
+  const keyRow = await pool.query(
+    "select storage_key, encrypted from attachments where id = $1", [up.data.id]);
+  ok("attachment row marked encrypted", keyRow.rows[0].encrypted === true);
+
+  // access control: non-member cannot download
+  const intruderDl = await downloadBytes(`/attachments/${up.data.id}`, eve.data.accessToken);
+  ok("non-member cannot download attachment", intruderDl.status === 403);
+
+  // plaintext-chat upload rejects non-image mime
+  const badMime = await uploadBytes(
+    `/chats/${chatId}/attachments?mime=application/pdf&encrypted=0`, imageBytes, aliceToken);
+  ok("non-image mime rejected in plaintext chat", badMime.status === 415);
+
+  // deleting the message hard-deletes the blob
+  await req("DELETE", `/chats/${chatId2}/messages/${imgMsg.data.message.id}`, undefined, aliceToken);
+  const afterDelDl = await downloadBytes(`/attachments/${up.data.id}`, aliceToken);
+  ok("blob is gone after message delete", afterDelDl.status === 404);
+  const attnGone = await pool.query("select 1 from attachments where id = $1", [up.data.id]);
+  ok("attachment row removed after delete", attnGone.rowCount === 0);
+
   wsAlice.close();
   wsBob.close();
   console.log(`\nPASS — ${passed} checks`);

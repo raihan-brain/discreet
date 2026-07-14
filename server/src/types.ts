@@ -23,12 +23,14 @@ export interface MessageDto {
   contentType: string;
   createdAt: string;
   editedAt: string | null;
+  attachmentId: string | null;
 }
 
 export interface LastMessageDto {
   id: number;
   senderId: string;
   content: string;
+  contentType: string;
   createdAt: string;
 }
 
@@ -78,6 +80,7 @@ export interface MessageRow {
   content_type: string;
   created_at: Date;
   edited_at: Date | null;
+  attachment_id: string | null;
 }
 
 export function toMessageDto(row: MessageRow): MessageDto {
@@ -90,6 +93,7 @@ export function toMessageDto(row: MessageRow): MessageDto {
     contentType: row.content_type,
     createdAt: row.created_at.toISOString(),
     editedAt: row.edited_at?.toISOString() ?? null,
+    attachmentId: row.attachment_id ?? null,
   };
 }
 
