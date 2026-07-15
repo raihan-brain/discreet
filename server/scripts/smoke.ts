@@ -600,6 +600,83 @@ async function main(): Promise<void> {
   const attnGone = await pool.query("select 1 from attachments where id = $1", [up.data.id]);
   ok("attachment row removed after delete", attnGone.rowCount === 0);
 
+  // -- spaces (guild-like grouping) ---------------------------------------------
+  // Roles: owner > admin > member. Channel membership is materialized, so the
+  // regular chat machinery (unread, fanout, permissions) must Just Work.
+  const space = await req("POST", "/spaces", { name: "Family HQ" }, aliceToken);
+  ok("space created with #general",
+    space.status === 201 &&
+      space.data.space.myRole === "owner" &&
+      space.data.chat.title === "general" &&
+      space.data.chat.spaceId === space.data.space.id);
+  const spaceId: string = space.data.space.id;
+  const generalId: string = space.data.chat.id;
+
+  const bobBefore = await req("GET", `/chats/${generalId}/messages`, undefined, bobToken);
+  ok("non-member cannot read channel", bobBefore.status === 403);
+
+  const addBob = await req("POST", `/spaces/${spaceId}/members`,
+    { userId: bob.data.user.id }, aliceToken);
+  ok("owner adds member", addBob.status === 201);
+  await wsBob.nextOfType("chat.created"); // bob receives the #general channel
+  const bobSpaces = await req("GET", "/spaces", undefined, bobToken);
+  ok("member sees space with role",
+    bobSpaces.data.spaces.some((s: any) => s.id === spaceId && s.myRole === "member"));
+  const bobChats3 = await req("GET", "/chats", undefined, bobToken);
+  ok("membership materialized into channels",
+    bobChats3.data.chats.some((c: any) => c.id === generalId && c.spaceId === spaceId));
+
+  const bobChannel = await req("POST", `/spaces/${spaceId}/channels`,
+    { name: "plots" }, bobToken);
+  ok("member cannot create channels", bobChannel.status === 403);
+  const bobAdds = await req("POST", `/spaces/${spaceId}/members`,
+    { userId: eve.data.user.id }, bobToken);
+  ok("member cannot add members", bobAdds.status === 403);
+
+  const promote = await req("PATCH", `/spaces/${spaceId}/members/${bob.data.user.id}`,
+    { role: "admin" }, aliceToken);
+  ok("owner promotes member to admin", promote.status === 200);
+  const nowAdmin = await req("POST", `/spaces/${spaceId}/channels`,
+    { name: "plans" }, bobToken);
+  ok("admin creates channel", nowAdmin.status === 201);
+  const plansId: string = nowAdmin.data.chat.id;
+  const aliceChats2 = await req("GET", "/chats", undefined, aliceToken);
+  ok("existing members auto-join new channel",
+    aliceChats2.data.chats.some((c: any) => c.id === plansId));
+
+  // channel messages ride the normal real-time path
+  await wsAlice.nextOfType("chat.created"); // alice's copy of #plans
+  const chMsg = await req("POST", `/chats/${plansId}/messages`, {
+    clientMsgId: globalThis.crypto.randomUUID(), content: "channel works",
+  }, bobToken);
+  ok("message in channel", chMsg.status === 201);
+  const chEvt = await wsAlice.nextOfType("message.new");
+  ok("channel message delivered in real time", chEvt.message.content === "channel works");
+
+  const demoteByBob = await req("PATCH", `/spaces/${spaceId}/members/${alice.data.user.id}`,
+    { role: "member" }, bobToken);
+  ok("admin cannot change roles (owner only)", demoteByBob.status === 403);
+  const ownerLeaves = await req("DELETE", `/spaces/${spaceId}/members/${alice.data.user.id}`,
+    undefined, aliceToken);
+  ok("owner cannot leave own space", ownerLeaves.status === 400);
+
+  const removeBob = await req("DELETE", `/spaces/${spaceId}/members/${bob.data.user.id}`,
+    undefined, aliceToken);
+  ok("owner removes admin", removeBob.status === 200);
+  const bobAfter = await req("GET", `/chats/${plansId}/messages`, undefined, bobToken);
+  ok("removed member loses channel access", bobAfter.status === 403);
+
+  const delChannel = await req("DELETE", `/spaces/${spaceId}/channels/${plansId}`,
+    undefined, aliceToken);
+  ok("admin deletes channel", delChannel.status === 200);
+  const goneMsgs = await pool.query("select 1 from messages where chat_id = $1", [plansId]);
+  ok("channel messages hard-deleted", goneMsgs.rowCount === 0);
+
+  const delSpace = await req("DELETE", `/spaces/${spaceId}`, undefined, aliceToken);
+  ok("owner deletes space", delSpace.status === 200);
+  const generalGone = await pool.query("select 1 from chats where id = $1", [generalId]);
+  ok("space channels cascade-deleted", generalGone.rowCount === 0);
+
   wsAlice.close();
   wsBob.close();
   console.log(`\nPASS — ${passed} checks`);

@@ -10,6 +10,7 @@ import { authRoutes } from "./routes/auth.js";
 import { keyRoutes } from "./routes/keys.js";
 import { userRoutes } from "./routes/users.js";
 import { chatRoutes } from "./routes/chats.js";
+import { spaceRoutes } from "./routes/spaces.js";
 import { attachmentRoutes } from "./routes/attachments.js";
 import { adminRoutes } from "./routes/admin.js";
 import { healthRoutes } from "./routes/health.js";
@@ -63,6 +64,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(keyRoutes);
   await app.register(userRoutes);
   await app.register(chatRoutes);
+  await app.register(spaceRoutes);
   await app.register(attachmentRoutes);
   await app.register(adminRoutes, { prefix: "/admin" });
   await app.register(wsRoutes);

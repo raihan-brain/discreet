@@ -113,6 +113,35 @@ export const markReadSchema = z.object({
   lastReadMessageId: z.number().int().nonnegative(),
 });
 
+// --- spaces -----------------------------------------------------------------
+export const spaceParamsSchema = z.object({ id: z.string().uuid() });
+export const spaceMemberParamsSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+});
+export const spaceChannelParamsSchema = z.object({
+  id: z.string().uuid(),
+  chatId: z.string().uuid(),
+});
+
+export const createSpaceSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+});
+
+export const renameSpaceSchema = createSpaceSchema;
+
+export const createChannelSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+});
+
+export const addSpaceMemberSchema = z.object({
+  userId: z.string().uuid(),
+});
+
+export const setSpaceRoleSchema = z.object({
+  role: z.enum(["admin", "member"]),
+});
+
 export const createInviteSchema = z.object({
   expiresInHours: z.number().int().positive().max(24 * 365).optional(),
   grantsAdmin: z.boolean().optional(),

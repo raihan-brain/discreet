@@ -1,4 +1,4 @@
-import type { ChatDto, LastMessageDto, MessageDto } from "./types.js";
+import type { ChatDto, LastMessageDto, MessageDto, SpaceDto } from "./types.js";
 
 // Server → client WebSocket events.
 export type ServerEvent =
@@ -14,6 +14,12 @@ export type ServerEvent =
       lastMessage: LastMessageDto | null;
     }
   | { type: "chat.created"; chat: ChatDto }
+  | { type: "chat.deleted"; chatId: string }
+  // Space membership/structure changed; clients resync (family-scale = cheap).
+  // The DTO is per-recipient where it matters (myRole), so space.* events carry
+  // ids and clients refetch rather than trusting a broadcast DTO.
+  | { type: "space.updated"; spaceId: string }
+  | { type: "space.removed"; spaceId: string }
   | { type: "typing"; chatId: string; userId: string }
   | { type: "read"; chatId: string; userId: string; lastReadMessageId: number }
   | { type: "presence"; userId: string; online: boolean }

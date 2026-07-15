@@ -37,11 +37,51 @@ export interface LastMessageDto {
 /** Opaque E2EE blob: ephemeral public key + AES-GCM ciphertext (client-defined). */
 export type WrappedChatKey = Record<string, unknown>;
 
+export type SpaceRole = "owner" | "admin" | "member";
+
+export interface SpaceMemberDto {
+  id: string;
+  displayName: string;
+  role: SpaceRole;
+}
+
+export interface SpaceDto {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: string;
+  /** The requesting user's role in this space. */
+  myRole: SpaceRole;
+  members: SpaceMemberDto[];
+}
+
+export interface SpaceRow {
+  id: string;
+  name: string;
+  owner_id: string;
+  created_at: Date;
+  my_role: SpaceRole;
+  members: SpaceMemberDto[] | null;
+}
+
+export function toSpaceDto(row: SpaceRow): SpaceDto {
+  return {
+    id: row.id,
+    name: row.name,
+    ownerId: row.owner_id,
+    createdAt: row.created_at.toISOString(),
+    myRole: row.my_role,
+    members: row.members ?? [],
+  };
+}
+
 export interface ChatDto {
   id: string;
   isGroup: boolean;
   title: string | null;
   createdAt: string;
+  /** Set when this chat is a channel inside a space. */
+  spaceId: string | null;
   isEncrypted: boolean;
   /** The caller's own wrapped copy of the chat key (null for plaintext chats). */
   encryptedKey: WrappedChatKey | null;
@@ -102,6 +142,7 @@ export interface ChatRow {
   is_group: boolean;
   title: string | null;
   created_at: Date;
+  space_id: string | null;
   is_encrypted: boolean;
   encrypted_key: WrappedChatKey | null;
   last_read_message_id: string;
@@ -117,6 +158,7 @@ export function toChatDto(row: ChatRow): ChatDto {
     isGroup: row.is_group,
     title: row.title,
     createdAt: row.created_at.toISOString(),
+    spaceId: row.space_id ?? null,
     isEncrypted: row.is_encrypted,
     encryptedKey: row.encrypted_key ?? null,
     lastReadMessageId: Number(row.last_read_message_id),

@@ -7,7 +7,7 @@ import { toChatDto, type ChatDto, type ChatRow } from "../types.js";
 // One SELECT serves both the chat list and single-chat fetch: chat + caller's
 // read state + unread count + last message + members, all in one round trip.
 const CHAT_SELECT = `
-select c.id, c.is_group, c.title, c.created_at, c.is_encrypted,
+select c.id, c.is_group, c.title, c.created_at, c.space_id, c.is_encrypted,
   cm.last_read_message_id,
   (select ck.encrypted_key from chat_keys ck
      where ck.chat_id = c.id and ck.user_id = cm.user_id) as encrypted_key,
@@ -73,7 +73,7 @@ async function assertUsersExist(ids: string[]): Promise<void> {
 }
 
 /** Per-recipient DTO so unread counts/read state are from their perspective. */
-async function publishChatCreated(chatId: string, recipientIds: string[]) {
+export async function publishChatCreated(chatId: string, recipientIds: string[]) {
   for (const recipientId of recipientIds) {
     const chat = await getChatForUser(chatId, recipientId);
     if (chat) publish({ recipients: [recipientId], event: { type: "chat.created", chat } });

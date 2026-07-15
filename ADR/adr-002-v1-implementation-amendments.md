@@ -180,3 +180,39 @@ served as active content. Attachment messages are excluded from full-text search
 **Limits / deferred:** images only (not arbitrary files); no server-side
 thumbnails (can't thumbnail ciphertext server-side anyway — clients render scaled);
 orphaned attachments (uploaded but never sent) aren't swept yet.
+
+## 9. Spaces — guild-like grouping (v1.4, 2026-07-15)
+
+Discord's guild *shape* (space → channels → members with roles) without its
+50-bit permission bitfields — three roles suffice at this scale:
+
+| Role | Can |
+|---|---|
+| owner | everything; delete space; promote/demote admins; cannot leave (delete instead) |
+| admin | create/delete channels, add members, remove *members* (not admins), rename space |
+| member | chat, leave |
+
+Only the owner can remove an admin (Discord's role-hierarchy rule, collapsed to
+one level). Roles live on `space_members.role`; channels are ordinary `chats`
+rows with `space_id` set.
+
+**Key decision — materialized channel membership.** Joining a space inserts
+`chat_members` rows for every channel (and channel creation inserts rows for
+every member) instead of deriving membership at query time. This keeps the
+entire message layer — unread counts, read receipts, WS fanout, permission
+checks, search scoping — completely unchanged. The cost (N×M rows) is trivial
+at family scale; the derived-membership refactor stays available if a space
+ever has thousands of members.
+
+**E2EE boundary:** space channels are server-visible (like Discord's guild
+channels) because fluid membership and static chat keys don't mix — key
+distribution to every future joiner is unsolved here by design. DMs and private
+groups remain E2EE. The UI never shows a lock on channels.
+
+**Events:** `space.updated`/`space.removed` carry only ids — clients refetch,
+because the space DTO is per-recipient (`myRole`). Channel deletion emits
+`chat.deleted`. Deleting channels/spaces purges attachment blobs (hard-delete
+consistency with §6/§8).
+
+**Deferred:** per-channel overwrites (private channels), space-scoped invite
+codes, admin deletion of others' messages, channel reordering/categories.

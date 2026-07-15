@@ -51,11 +51,30 @@ export interface WrappedChatKeyDto {
   ciphertext: string;
 }
 
+export type SpaceRole = "owner" | "admin" | "member";
+
+export interface SpaceMemberDto {
+  id: string;
+  displayName: string;
+  role: SpaceRole;
+}
+
+export interface SpaceDto {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: string;
+  myRole: SpaceRole;
+  members: SpaceMemberDto[];
+}
+
 export interface ChatDto {
   id: string;
   isGroup: boolean;
   title: string | null;
   createdAt: string;
+  /** Set when this chat is a channel inside a space. */
+  spaceId: string | null;
   isEncrypted: boolean;
   /** My wrapped copy of the chat key (null for plaintext chats). */
   encryptedKey: WrappedChatKeyDto | null;
@@ -79,6 +98,9 @@ export type ServerEvent =
       lastMessage: LastMessageDto | null;
     }
   | { type: "chat.created"; chat: ChatDto }
+  | { type: "chat.deleted"; chatId: string }
+  | { type: "space.updated"; spaceId: string }
+  | { type: "space.removed"; spaceId: string }
   | { type: "typing"; chatId: string; userId: string }
   | { type: "read"; chatId: string; userId: string; lastReadMessageId: number }
   | { type: "presence"; userId: string; online: boolean }

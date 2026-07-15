@@ -7,6 +7,7 @@ whenever all members have keys — the server stores and relays ciphertext only,
 **including shared images**. Threat model: [ADR-002 §7](ADR/adr-002-v1-implementation-amendments.md).
 
 Features: text chat, image/screenshot sharing (paste, drag-drop, or attach),
+**spaces** (Discord-style servers with channels and owner/admin/member roles),
 edit & permanent delete, typing indicators, read receipts, full-text search,
 desktop notifications — all real-time over WebSockets.
 
@@ -72,6 +73,7 @@ send them privately (WhatsApp/SMS), one code per person.
 - `PATCH /chats/:id/messages/:messageId` (author edit) · `DELETE …/:messageId` (author hard delete — row + any attachment blob removed permanently)
 - `POST /chats/:id/attachments?mime=&encrypted=` (raw binary, ≤5 MB) · `GET /attachments/:id` (member-only) — image sharing, E2E-encrypted in encrypted chats
 - `GET /search?q=` — full-text search across the caller's chats
+- `GET/POST/PATCH/DELETE /spaces` · `POST/DELETE /spaces/:id/channels[/:chatId]` · `POST/PATCH/DELETE /spaces/:id/members[/:userId]` — spaces with owner/admin/member roles
 - `GET /users` (incl. public keys) · `PUT/GET /me/keys` (E2EE key escrow, write-once) · `POST /admin/invites` · `GET /admin/invites` · `GET /healthz`
 - `GET /ws?token=` — events: `ready`, `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `typing`, `read`, `presence`; client sends `message.send`, `read`, `typing`, `ping`
 

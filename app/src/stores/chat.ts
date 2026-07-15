@@ -18,6 +18,7 @@ import type {
   LastMessageDto,
   MessageDto,
   ServerEvent,
+  SpaceDto,
 } from "../types.js";
 import { useAuthStore } from "./auth.js";
 
@@ -47,6 +48,7 @@ export const useChatStore = defineStore("chat", () => {
   const auth = useAuthStore();
 
   const chats = ref<ChatDto[]>([]);
+  const spaces = ref<SpaceDto[]>([]);
   const messagesByChat = ref<Record<string, MessageDto[]>>({});
   const hasOlderByChat = ref<Record<string, boolean>>({});
   // Chats whose loaded window is centered on a search hit, not the newest
@@ -190,6 +192,7 @@ export const useChatStore = defineStore("chat", () => {
   });
 
   function chatName(chat: ChatDto): string {
+    if (chat.spaceId) return `# ${chat.title ?? "channel"}`;
     if (chat.isGroup) return chat.title ?? "Group";
     const other = chat.members.find((m) => m.id !== auth.user?.id);
     return other?.displayName ?? "DM";
@@ -225,6 +228,79 @@ export const useChatStore = defineStore("chat", () => {
       }),
     );
     chats.value = res.chats;
+  }
+
+  // --- spaces ----------------------------------------------------------------
+  async function loadSpaces(): Promise<void> {
+    const res = await api<{ spaces: SpaceDto[] }>("GET", "/spaces");
+    spaces.value = res.spaces;
+  }
+
+  /** Chats that live inside a given space (its channels). */
+  function channelsOf(spaceId: string): ChatDto[] {
+    return chats.value.filter((c) => c.spaceId === spaceId);
+  }
+
+  /** DMs and standalone groups (everything not inside a space). */
+  const directChats = computed(() => chats.value.filter((c) => c.spaceId === null));
+
+  async function createSpace(name: string): Promise<void> {
+    const res = await api<{ space: SpaceDto; chat: ChatDto }>("POST", "/spaces", { name });
+    await Promise.all([loadSpaces(), loadChats()]);
+    await openChat(res.chat.id);
+  }
+
+  async function createChannel(spaceId: string, name: string): Promise<void> {
+    const res = await api<{ chat: ChatDto }>(`POST`, `/spaces/${spaceId}/channels`, { name });
+    await loadChats();
+    await openChat(res.chat.id);
+  }
+
+  async function deleteChannel(spaceId: string, chatId: string): Promise<void> {
+    await api("DELETE", `/spaces/${spaceId}/channels/${chatId}`);
+    removeChatLocally(chatId);
+  }
+
+  async function addSpaceMember(spaceId: string, userId: string): Promise<void> {
+    await api("POST", `/spaces/${spaceId}/members`, { userId });
+    await loadSpaces();
+  }
+
+  async function removeSpaceMember(spaceId: string, userId: string): Promise<void> {
+    await api("DELETE", `/spaces/${spaceId}/members/${userId}`);
+    await Promise.all([loadSpaces(), loadChats()]);
+  }
+
+  async function setSpaceRole(
+    spaceId: string,
+    userId: string,
+    role: "admin" | "member",
+  ): Promise<void> {
+    await api("PATCH", `/spaces/${spaceId}/members/${userId}`, { role });
+    await loadSpaces();
+  }
+
+  async function renameSpace(spaceId: string, name: string): Promise<void> {
+    await api("PATCH", `/spaces/${spaceId}`, { name });
+    await loadSpaces();
+  }
+
+  async function deleteSpace(spaceId: string): Promise<void> {
+    await api("DELETE", `/spaces/${spaceId}`);
+    await Promise.all([loadSpaces(), loadChats()]);
+    pruneMissingActive();
+  }
+
+  function removeChatLocally(chatId: string): void {
+    chats.value = chats.value.filter((c) => c.id !== chatId);
+    delete messagesByChat.value[chatId];
+    if (activeChatId.value === chatId) activeChatId.value = null;
+  }
+
+  function pruneMissingActive(): void {
+    if (activeChatId.value && !chats.value.some((c) => c.id === activeChatId.value)) {
+      activeChatId.value = null;
+    }
   }
 
   async function fetchLatest(chatId: string): Promise<void> {
@@ -664,6 +740,18 @@ export const useChatStore = defineStore("chat", () => {
           chats.value = [event.chat, ...chats.value];
         }
         break;
+      case "chat.deleted":
+        removeChatLocally(event.chatId);
+        break;
+      case "space.updated":
+        // Membership/role/structure changed — resync (cheap at this scale).
+        await Promise.all([loadSpaces(), loadChats()]);
+        pruneMissingActive();
+        break;
+      case "space.removed":
+        await Promise.all([loadSpaces(), loadChats()]);
+        pruneMissingActive();
+        break;
       case "pong":
       case "error":
         break;
@@ -672,7 +760,7 @@ export const useChatStore = defineStore("chat", () => {
 
   /** After a reconnect: refresh the chat list and backfill the open chat. */
   async function resync(): Promise<void> {
-    await loadChats();
+    await Promise.all([loadChats(), loadSpaces()]);
     const chatId = activeChatId.value;
     const list = chatId ? messagesByChat.value[chatId] : undefined;
     if (!chatId || !list || detachedChats.value.has(chatId)) return;
@@ -693,7 +781,7 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   async function init(): Promise<void> {
-    await loadChats();
+    await Promise.all([loadChats(), loadSpaces()]);
     socket = new ChatSocket(handleEvent, () => void resync());
     void socket.connect();
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -714,6 +802,7 @@ export const useChatStore = defineStore("chat", () => {
     attachmentUrlCache.clear();
     localPreviewUrls.clear();
     chats.value = [];
+    spaces.value = [];
     messagesByChat.value = {};
     hasOlderByChat.value = {};
     detachedChats.value = new Set();
@@ -726,6 +815,18 @@ export const useChatStore = defineStore("chat", () => {
 
   return {
     chats,
+    spaces,
+    directChats,
+    channelsOf,
+    loadSpaces,
+    createSpace,
+    createChannel,
+    deleteChannel,
+    addSpaceMember,
+    removeSpaceMember,
+    setSpaceRole,
+    renameSpace,
+    deleteSpace,
     activeChatId,
     activeChat,
     activeMessages,

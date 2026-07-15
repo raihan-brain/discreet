@@ -6,7 +6,8 @@ import { useChatStore } from "../stores/chat.js";
 import NewChatModal from "../components/NewChatModal.vue";
 import InviteModal from "../components/InviteModal.vue";
 import MessageItem from "../components/MessageItem.vue";
-import type { MessageDto } from "../types.js";
+import SpaceModal from "../components/SpaceModal.vue";
+import type { MessageDto, SpaceDto } from "../types.js";
 
 const auth = useAuthStore();
 const chat = useChatStore();
@@ -15,6 +16,8 @@ const router = useRouter();
 const draft = ref("");
 const showNewChat = ref(false);
 const showInvites = ref(false);
+// Space modal: undefined = closed, null = create mode, SpaceDto = manage mode.
+const spaceModal = ref<SpaceDto | null | undefined>(undefined);
 const scroller = ref<HTMLElement | null>(null);
 const composer = ref<HTMLTextAreaElement | null>(null);
 
@@ -232,7 +235,10 @@ const typingLabel = computed(() => {
           class="input py-1.5 text-sm"
           placeholder="Search messages…"
         />
-        <button class="btn" @click="showNewChat = true">+ New chat</button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button class="btn px-2 text-sm" @click="showNewChat = true">+ Chat</button>
+          <button class="btn btn-ghost px-2 text-sm" @click="spaceModal = null">+ Space</button>
+        </div>
       </div>
 
       <!-- search results replace the chat list while a query is active -->
@@ -261,8 +267,48 @@ const typingLabel = computed(() => {
       </nav>
 
       <nav v-else class="flex flex-col gap-0.5 overflow-y-auto p-2">
+        <!-- spaces with their channels -->
+        <template v-for="s in chat.spaces" :key="s.id">
+          <div class="mt-1 flex items-center justify-between px-2 pt-1">
+            <span class="truncate text-[11px] font-bold tracking-wide text-dim uppercase">
+              {{ s.name }}
+            </span>
+            <button
+              class="shrink-0 cursor-pointer text-[11px] text-dim hover:text-ink"
+              title="Manage space"
+              @click="spaceModal = s"
+            >
+              manage
+            </button>
+          </div>
+          <button
+            v-for="c in chat.channelsOf(s.id)"
+            :key="c.id"
+            class="flex cursor-pointer flex-col gap-0.5 rounded-[10px] px-3 py-1.5 text-left hover:bg-panel-2"
+            :class="{ 'bg-panel-2': c.id === chat.activeChatId }"
+            @click="chat.openChat(c.id)"
+          >
+            <span class="flex items-center justify-between gap-2">
+              <span class="truncate text-sm font-medium"># {{ c.title }}</span>
+              <span
+                v-if="c.unreadCount"
+                class="shrink-0 rounded-full bg-accent px-1.5 py-px text-[11px]"
+              >
+                {{ c.unreadCount }}
+              </span>
+            </span>
+          </button>
+        </template>
+
+        <!-- direct messages & standalone groups -->
+        <div
+          v-if="chat.spaces.length > 0 && chat.directChats.length > 0"
+          class="mt-1 px-2 pt-1 text-[11px] font-bold tracking-wide text-dim uppercase"
+        >
+          Direct messages
+        </div>
         <button
-          v-for="c in chat.chats"
+          v-for="c in chat.directChats"
           :key="c.id"
           class="flex cursor-pointer flex-col gap-0.5 rounded-[10px] px-3 py-2.5 text-left hover:bg-panel-2"
           :class="{ 'bg-panel-2': c.id === chat.activeChatId }"
@@ -288,7 +334,10 @@ const typingLabel = computed(() => {
             {{ c.lastMessage?.content ?? "No messages yet" }}
           </span>
         </button>
-        <p v-if="chat.chats.length === 0" class="text-center text-[13px] text-dim">
+        <p
+          v-if="chat.chats.length === 0 && chat.spaces.length === 0"
+          class="text-center text-[13px] text-dim"
+        >
           No chats yet — start one!
         </p>
       </nav>
@@ -430,6 +479,11 @@ const typingLabel = computed(() => {
 
     <NewChatModal v-if="showNewChat" @close="showNewChat = false" />
     <InviteModal v-if="showInvites" @close="showInvites = false" />
+    <SpaceModal
+      v-if="spaceModal !== undefined"
+      :space="spaceModal"
+      @close="spaceModal = undefined"
+    />
 
     <!-- full-size image lightbox -->
     <div
