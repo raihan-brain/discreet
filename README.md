@@ -28,6 +28,21 @@ server/  Fastify REST + WebSocket server, SQL migrations, admin scripts
 
 ## Run it locally
 
+**Quick start (Windows):** one script brings up Docker, backend, and frontend.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1   # start everything
+powershell -ExecutionPolicy Bypass -File scripts\stop.ps1    # stop everything
+```
+
+`start.ps1` starts Docker Desktop if needed, waits for Postgres, bootstraps
+`server/.env`, and opens the two dev-server windows. Add `-Background` to run
+them headless with logs in `scripts/logs/`. `stop.ps1` kills this repo's dev
+servers and stops the containers (data persists; add `-Down` to also remove
+them). Mint the first admin invite once with `cd server; npm run invite -- --admin`.
+
+<details><summary>Manual steps (or non-Windows)</summary>
+
 ```sh
 # 1. Postgres + Redis
 docker compose up -d postgres redis
@@ -48,6 +63,8 @@ npm run dev                 # browser dev at http://localhost:5173
 # or, with Rust installed:
 npm run tauri dev           # desktop window
 ```
+
+</details>
 
 Open the app, pick **Join with invite**, and register with the code from step 3.
 As admin you'll see an **Invites** button to mint codes for everyone else —
