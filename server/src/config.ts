@@ -35,6 +35,30 @@ export const config = {
   // Run) point STORAGE_DIR at a mounted volume or swap in an S3/GCS BlobStore.
   storageDir: env.STORAGE_DIR ?? path.resolve(process.cwd(), "data/attachments"),
   maxAttachmentBytes: Number(env.MAX_ATTACHMENT_BYTES ?? 5 * 1024 * 1024),
+
+  // Public origin of the web client — used to build the links we email out
+  // (verification + invite). Defaults to the Vite dev server.
+  appUrl: (env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, ""),
+
+  // How long an emailed verification link stays valid.
+  inviteVerifyTtlHours: parseIntEnv(env.INVITE_VERIFY_TTL_HOURS, 48),
+
+  // Outbound email. With no SMTP_HOST we fall back to a logging transport that
+  // prints the message (and any link) to the server log — enough for local dev
+  // without a mail server. Set SMTP_* to send for real via nodemailer.
+  email: {
+    from: env.EMAIL_FROM ?? "Chat <no-reply@localhost>",
+    smtp: env.SMTP_HOST
+      ? {
+          host: env.SMTP_HOST,
+          port: parseIntEnv(env.SMTP_PORT, 587),
+          // Implicit TLS on 465; STARTTLS (upgraded) on 587/25.
+          secure: (env.SMTP_SECURE ?? (env.SMTP_PORT === "465" ? "true" : "false")) === "true",
+          user: env.SMTP_USER,
+          pass: env.SMTP_PASS,
+        }
+      : undefined,
+  },
 };
 
 if (config.isProd && config.jwtSecret === DEV_SECRET) {

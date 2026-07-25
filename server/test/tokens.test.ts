@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  hashInviteToken,
   hashRefreshToken,
+  newInviteToken,
   newRefreshToken,
   signAccessToken,
   verifyAccessToken,
@@ -34,5 +36,25 @@ describe("refresh tokens", () => {
     const t = newRefreshToken();
     expect(hashRefreshToken(t)).toBe(hashRefreshToken(t));
     expect(hashRefreshToken(t)).not.toContain(t);
+  });
+});
+
+describe("invite verification tokens", () => {
+  it("generates unique high-entropy tokens", () => {
+    const a = newInviteToken();
+    const b = newInviteToken();
+    expect(a).not.toBe(b);
+    expect(a.length).toBeGreaterThanOrEqual(43); // 32 bytes base64url
+  });
+
+  it("hashes deterministically and never echoes the raw token", () => {
+    const t = newInviteToken();
+    expect(hashInviteToken(t)).toBe(hashInviteToken(t));
+    expect(hashInviteToken(t)).not.toContain(t);
+    expect(hashInviteToken(t)).toHaveLength(64); // sha256 hex
+  });
+
+  it("maps different tokens to different hashes", () => {
+    expect(hashInviteToken(newInviteToken())).not.toBe(hashInviteToken(newInviteToken()));
   });
 });

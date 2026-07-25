@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   clientEventSchema,
   createChatSchema,
+  createInviteSchema,
   listMessagesQuerySchema,
   registerSchema,
   searchQuerySchema,
   sendMessageSchema,
   uploadAttachmentQuerySchema,
+  verifyInviteSchema,
 } from "../src/schemas.js";
 
 const UUID = "11111111-1111-1111-1111-111111111111";
@@ -122,6 +124,33 @@ describe("createChatSchema", () => {
 
   it("rejects a group with no members", () => {
     expect(createChatSchema.safeParse({ type: "group", title: "T", memberIds: [] }).success).toBe(false);
+  });
+});
+
+describe("createInviteSchema", () => {
+  it("accepts an empty body (manual invite)", () => {
+    expect(createInviteSchema.safeParse({}).success).toBe(true);
+  });
+
+  it("accepts an email invite with options", () => {
+    const res = createInviteSchema.safeParse({
+      email: "invitee@example.com",
+      grantsAdmin: true,
+      expiresInHours: 48,
+    });
+    expect(res.success).toBe(true);
+  });
+
+  it("rejects a malformed invite email", () => {
+    expect(createInviteSchema.safeParse({ email: "nope" }).success).toBe(false);
+  });
+});
+
+describe("verifyInviteSchema", () => {
+  it("requires a non-empty token", () => {
+    expect(verifyInviteSchema.safeParse({ token: "abc" }).success).toBe(true);
+    expect(verifyInviteSchema.safeParse({ token: "" }).success).toBe(false);
+    expect(verifyInviteSchema.safeParse({}).success).toBe(false);
   });
 });
 

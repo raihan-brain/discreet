@@ -67,8 +67,24 @@ npm run tauri dev           # desktop window
 </details>
 
 Open the app, pick **Join with invite**, and register with the code from step 3.
-As admin you'll see an **Invites** button to mint codes for everyone else —
-send them privately (WhatsApp/SMS), one code per person.
+As admin you'll see an **Invites** button to bring in everyone else.
+
+### Inviting people
+
+Two ways, both one account per code:
+
+- **By email (recommended).** Enter an address in the Invites panel. The server
+  emails a verification link; when the recipient clicks it (confirming they own
+  the mailbox) their invite code is emailed to them and they land on a
+  pre-filled sign-up. The code is withheld until the address is verified, and it
+  only registers that same address.
+- **By code.** Hit **Generate code** for a plain code to hand out yourself
+  (WhatsApp/SMS/etc.) — the original behaviour.
+
+Email delivery uses SMTP (`SMTP_HOST` and friends — see `server/.env.example`).
+With `SMTP_HOST` unset, emails and their links are printed to the server log
+instead of being sent, so the whole flow works locally without a mail server.
+`APP_URL` must point at where users open the app so the emailed links resolve.
 
 ## Server commands
 
@@ -94,6 +110,7 @@ send them privately (WhatsApp/SMS), one code per person.
 ## API sketch
 
 - `POST /auth/register` `{inviteCode, email, password, displayName}` · `POST /auth/login` · `POST /auth/refresh` (rotating) · `POST /auth/logout` · `GET /auth/me`
+- `POST /auth/verify-invite` `{token}` — confirms an invited email and emails back the code (public; the emailed link lands here)
 - `GET /chats` (with unread counts + last message) · `POST /chats` (`{type:"dm"}` idempotent, or `{type:"group"}`)
 - `GET /chats/:id/messages?before=|since=|around=&limit=` (keyset pagination / reconnect sync / jump-to-message)
 - `POST /chats/:id/messages` `{clientMsgId, content}` (idempotent) · `POST /chats/:id/read`
@@ -101,7 +118,7 @@ send them privately (WhatsApp/SMS), one code per person.
 - `POST /chats/:id/attachments?mime=&encrypted=` (raw binary, ≤5 MB) · `GET /attachments/:id` (member-only) — image sharing, E2E-encrypted in encrypted chats
 - `GET /search?q=` — full-text search across the caller's chats
 - `GET/POST/PATCH/DELETE /spaces` · `POST/DELETE /spaces/:id/channels[/:chatId]` · `POST/PATCH/DELETE /spaces/:id/members[/:userId]` — spaces with owner/admin/member roles
-- `GET /users` (incl. public keys) · `PUT/GET /me/keys` (E2EE key escrow, write-once) · `POST /admin/invites` · `GET /admin/invites` · `GET /healthz`
+- `GET /users` (incl. public keys) · `PUT/GET /me/keys` (E2EE key escrow, write-once) · `POST /admin/invites` (`{email}` = email invite, else manual code) · `POST /admin/invites/:code/resend` · `GET /admin/invites` · `GET /healthz`
 - `GET /ws?token=` — events: `ready`, `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `typing`, `read`, `presence`; client sends `message.send`, `read`, `typing`, `ping`
 
 ## Deploy (GCP, per the ADR)

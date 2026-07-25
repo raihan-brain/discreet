@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth.js";
 
 const auth = useAuthStore();
 const router = useRouter();
+const route = useRoute();
 
-const mode = ref<"login" | "register">("login");
-const email = ref("");
+// Arriving from a verified invite email (/login?code=…&email=…): jump straight
+// into the register form with the code and address filled in.
+const prefillCode = typeof route.query.code === "string" ? route.query.code : "";
+const prefillEmail = typeof route.query.email === "string" ? route.query.email : "";
+
+const mode = ref<"login" | "register">(prefillCode ? "register" : "login");
+const email = ref(prefillEmail);
 const password = ref("");
 const displayName = ref("");
-const inviteCode = ref("");
+const inviteCode = ref(prefillCode);
 const error = ref("");
 const busy = ref(false);
 

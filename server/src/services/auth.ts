@@ -39,12 +39,25 @@ export async function registerWithInvite(input: {
       used_by: string | null;
       grants_admin: boolean;
       expires_at: Date | null;
-    }>("select code, used_by, grants_admin, expires_at from invites where code = $1 for update", [
-      input.inviteCode,
-    ]);
+      email: string | null;
+      verified_at: Date | null;
+    }>(
+      `select code, used_by, grants_admin, expires_at, email, verified_at
+       from invites where code = $1 for update`,
+      [input.inviteCode],
+    );
     const inv = invite.rows[0];
     if (!inv || inv.used_by || (inv.expires_at && inv.expires_at < new Date())) {
       throw new ApiError(400, "invalid or expired invite code");
+    }
+
+    // Email invites are bound to a verified address: the code is only valid once
+    // that address is confirmed, and only for registering that same address.
+    if (inv.email) {
+      if (!inv.verified_at) throw new ApiError(400, "this invite's email is not verified yet");
+      if (inv.email.toLowerCase() !== input.email.trim().toLowerCase()) {
+        throw new ApiError(400, "this invite is for a different email address");
+      }
     }
 
     let user: UserRow;

@@ -31,3 +31,14 @@ export function newRefreshToken(): string {
 export function hashRefreshToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
+
+// Invite-verification tokens: opaque random values emailed as a link parameter.
+// Like refresh tokens, only the hash is stored, so a DB read can't reveal a
+// working link.
+export function newInviteToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function hashInviteToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}

@@ -1,5 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { loginSchema, refreshSchema, registerSchema } from "../schemas.js";
+import {
+  loginSchema,
+  refreshSchema,
+  registerSchema,
+  verifyInviteSchema,
+} from "../schemas.js";
 import {
   getUser,
   issueTokenPair,
@@ -8,6 +13,7 @@ import {
   registerWithInvite,
   revokeRefreshToken,
 } from "../services/auth.js";
+import { verifyInviteEmail } from "../services/invites.js";
 
 // Brute-force protection on everything that touches credentials.
 const authLimited = {
@@ -26,6 +32,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const body = loginSchema.parse(req.body);
     const user = await login(body.email, body.password);
     return { user, ...(await issueTokenPair(user.id)) };
+  });
+
+  // Recipient clicks the emailed verification link. Confirms the address and
+  // triggers delivery of the invite code; returns it so this browser can go
+  // straight to registration.
+  app.post("/verify-invite", authLimited, async (req) => {
+    const body = verifyInviteSchema.parse(req.body);
+    return verifyInviteEmail(body.token);
   });
 
   app.post("/refresh", authLimited, async (req) => {

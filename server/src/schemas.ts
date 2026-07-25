@@ -145,6 +145,13 @@ export const setSpaceRoleSchema = z.object({
 export const createInviteSchema = z.object({
   expiresInHours: z.number().int().positive().max(24 * 365).optional(),
   grantsAdmin: z.boolean().optional(),
+  // When present, the code is withheld and emailed only after this address is
+  // verified. Omit for a manual/copy-paste invite (legacy behaviour).
+  email: z.string().email().max(254).optional(),
+});
+
+export const verifyInviteSchema = z.object({
+  token: z.string().min(1).max(512),
 });
 
 // Client → server WebSocket events.
