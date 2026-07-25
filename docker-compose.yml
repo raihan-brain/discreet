@@ -43,6 +43,7 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_SECRET: local-dev-only-secret
       NODE_ENV: development
+      PORT: 8080
     ports:
       - "8080:8080"
 

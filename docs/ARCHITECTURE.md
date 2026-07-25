@@ -482,7 +482,8 @@ Every layer of the above is exercised automatically:
   rejection, DM idempotency, real-time delivery between two sockets, duplicate
   suppression, membership enforcement, unread counts, typing, read receipts,
   search scoping, edit/delete authorization, and hard-delete permanence.
-- `app`: strict `vue-tsc` + production build.
+- `app`: strict `vue-tsc` + production build, plus **`npm test`** (vitest) unit
+  tests over the pure client logic (message content-type handling / previews).
 
 The smoke test is the deployment gate: if it passes against a candidate
 environment, the environment is wired correctly.

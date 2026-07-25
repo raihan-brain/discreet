@@ -53,8 +53,18 @@ async function openResult(m: MessageDto): Promise<void> {
 }
 
 // -- lifecycle -----------------------------------------------------------------
-onMounted(() => void chat.init());
-onUnmounted(() => chat.teardown());
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key === "Escape" && lightboxUrl.value) lightboxUrl.value = null;
+}
+
+onMounted(() => {
+  void chat.init();
+  window.addEventListener("keydown", onKeydown);
+});
+onUnmounted(() => {
+  chat.teardown();
+  window.removeEventListener("keydown", onKeydown);
+});
 
 // Keep the view pinned to the newest message when the open chat updates.
 watch(
@@ -208,7 +218,7 @@ const typingLabel = computed(() => {
 
 <template>
   <div class="grid h-full grid-cols-[300px_1fr]">
-    <aside class="flex min-w-0 flex-col border-r border-edge bg-panel">
+    <aside class="flex min-h-0 min-w-0 flex-col border-r border-edge bg-panel">
       <header class="flex items-center justify-between gap-2 border-b border-edge p-3.5">
         <div class="flex min-w-0 flex-col">
           <strong class="truncate">{{ auth.user?.displayName }}</strong>
@@ -242,7 +252,7 @@ const typingLabel = computed(() => {
       </div>
 
       <!-- search results replace the chat list while a query is active -->
-      <nav v-if="searchQuery.trim()" class="flex flex-col gap-0.5 overflow-y-auto p-2">
+      <nav v-if="searchQuery.trim()" class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
         <p v-if="searching" class="p-2 text-center text-[13px] text-dim">Searching…</p>
         <p
           v-else-if="searchResults.length === 0"
@@ -266,7 +276,7 @@ const typingLabel = computed(() => {
         </button>
       </nav>
 
-      <nav v-else class="flex flex-col gap-0.5 overflow-y-auto p-2">
+      <nav v-else class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
         <!-- spaces with their channels -->
         <template v-for="s in chat.spaces" :key="s.id">
           <div class="mt-1 flex items-center justify-between px-2 pt-1">
@@ -343,7 +353,7 @@ const typingLabel = computed(() => {
       </nav>
     </aside>
 
-    <main class="flex min-w-0 flex-col">
+    <main class="flex min-h-0 min-w-0 flex-col">
       <template v-if="chat.activeChat">
         <header class="flex items-baseline gap-2.5 border-b border-edge px-4.5 py-3.5">
           <strong>{{ chat.chatName(chat.activeChat) }}</strong>
@@ -361,7 +371,7 @@ const typingLabel = computed(() => {
 
         <div
           ref="scroller"
-          class="relative flex flex-1 flex-col gap-2.5 overflow-y-auto p-4.5"
+          class="relative flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-4.5"
           :class="{ 'ring-2 ring-accent ring-inset': dragOver }"
           @dragover.prevent="dragOver = true"
           @dragleave="dragOver = false"
@@ -444,6 +454,7 @@ const typingLabel = computed(() => {
             <button
               class="btn btn-ghost px-3"
               title="Attach image"
+              aria-label="Attach image"
               :disabled="chat.activeChatLocked"
               @click="fileInput?.click()"
             >
@@ -485,10 +496,13 @@ const typingLabel = computed(() => {
       @close="spaceModal = undefined"
     />
 
-    <!-- full-size image lightbox -->
+    <!-- full-size image lightbox (Esc or click to dismiss) -->
     <div
       v-if="lightboxUrl"
       class="fixed inset-0 z-20 grid place-items-center bg-black/80 p-8"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Image preview"
       @click="lightboxUrl = null"
     >
       <img

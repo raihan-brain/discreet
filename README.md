@@ -81,6 +81,16 @@ send them privately (WhatsApp/SMS), one code per person.
 | `npm run invite -- [--admin] [--expires-hours=48]` | mint an invite from the CLI |
 | `npm run migrate` | apply migrations standalone |
 
+## App commands (in `app/`)
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite dev server (browser) at http://localhost:5173 |
+| `npm run tauri dev` | desktop window (requires Rust toolchain) |
+| `npm test` | unit tests (vitest) over the pure client logic |
+| `npm run typecheck` | `vue-tsc --noEmit` |
+| `npm run build` | typecheck + production build |
+
 ## API sketch
 
 - `POST /auth/register` `{inviteCode, email, password, displayName}` · `POST /auth/login` · `POST /auth/refresh` (rotating) · `POST /auth/logout` · `GET /auth/me`

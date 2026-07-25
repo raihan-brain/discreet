@@ -27,6 +27,30 @@
     @apply bg-shell font-sans text-[15px] leading-[1.45] text-ink antialiased;
     color-scheme: dark;
   }
+
+  /* Slim, themed scrollbars so long chats and lists look polished rather than
+     showing the OS default (or, on some platforms, no visible bar at all). */
+  * {
+    scrollbar-width: thin; /* Firefox */
+    scrollbar-color: var(--color-edge) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--color-edge);
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-dim);
+  }
 }
 
 /* Shared controls — utility classes still override these when composed. */

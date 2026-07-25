@@ -5,11 +5,16 @@ import { ChatSocket } from "../lib/ws.js";
 import {
   decryptBytes,
   decryptText,
-  E2EE_CONTENT_TYPE,
   encryptBytes,
   encryptText,
   unwrapChatKey,
 } from "../lib/crypto.js";
+import {
+  CONTENT_TYPES as CT,
+  isAttachmentType,
+  isEncryptedType,
+  previewText,
+} from "../lib/contentTypes.js";
 import { prepareImage } from "../lib/images.js";
 import { getLocalPrivateKeyJwk } from "../lib/e2ee.js";
 import type {
@@ -24,21 +29,9 @@ import { useAuthStore } from "./auth.js";
 
 const LOCKED_PLACEHOLDER = "🔒 Encrypted message (unable to decrypt on this device)";
 
-// Message content types (mirror server/src/schemas.ts).
-const CT = {
-  text: "text/plain",
-  e2eeText: E2EE_CONTENT_TYPE, // application/x-e2ee
-  attach: "application/x-attachment",
-  e2eeAttach: "application/x-e2ee-attachment",
-} as const;
-const isEncryptedType = (t: string) => t === CT.e2eeText || t === CT.e2eeAttach;
-const isAttachmentType = (t: string) => t === CT.attach || t === CT.e2eeAttach;
-
-/** Short sidebar-preview text for any message. */
-export function previewText(contentType: string, content: string): string {
-  if (isAttachmentType(contentType)) return "📷 Photo";
-  return content;
-}
+// Re-exported for existing importers; the implementation now lives in the pure
+// contentTypes module so it can be unit-tested without the store's deps.
+export { previewText };
 
 const PAGE_SIZE = 50;
 const TYPING_TTL_MS = 3500;
