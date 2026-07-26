@@ -12,9 +12,11 @@ edit & permanent delete, typing indicators, read receipts, full-text search,
 desktop notifications — all real-time over WebSockets.
 
 - **Full architecture guide** (stack rationale, alternatives, AWS/GCP deployment): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Database map** (Postgres & Redis, table by table, what lives where): [docs/DATABASE_MAP.md](docs/DATABASE_MAP.md)
 - **Email/SMTP setup** (how outbound mail is configured, provider gotchas, how to swap clients): [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md)
 - Original ADR: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
 - Implementation decisions: [ADR/adr-002-v1-implementation-amendments.md](ADR/adr-002-v1-implementation-amendments.md)
+- **Known open issues** (found during build/e2e testing, not yet fixed): [ISSUES.md](ISSUES.md)
 
 ```
 app/     Tauri v2 + Vue 3 + TS desktop client (also runs in a plain browser)

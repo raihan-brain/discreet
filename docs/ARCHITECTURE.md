@@ -8,7 +8,10 @@ calls, and end-to-end encryption without a rewrite.
 Companion documents:
 [original ADR](../ADR/chat-app-architecture-decisions.md) ·
 [ADR-002 implementation amendments](../ADR/adr-002-v1-implementation-amendments.md) ·
-[README (setup & API)](../README.md)
+[README (setup & API)](../README.md) ·
+[Database map (Postgres & Redis, table by table)](DATABASE_MAP.md) ·
+[Email/SMTP setup](EMAIL_SETUP.md) ·
+[CLAUDE.md (AI agent orientation + commands)](../CLAUDE.md)
 
 ---
 
@@ -43,7 +46,7 @@ Companion documents:
 ```
 app/       Desktop client — Tauri v2 shell + Vue 3 + TypeScript + Tailwind
 server/    Backend — Fastify REST + WebSocket, SQL migrations, admin CLI,
-           unit tests, 37-check end-to-end smoke test, Dockerfile
+           unit tests, 83-check end-to-end smoke test, Dockerfile
 ADR/       Architecture decision records
 docs/      This document
 docker-compose.yml   Local Postgres + Redis (+ optional containerized server)
@@ -477,7 +480,7 @@ server   → tx: SELECT invite FOR UPDATE → validate unused/unexpired
 Every layer of the above is exercised automatically:
 
 - `server`: strict `tsc`, unit tests (crypto/token invariants), and
-  **`npm run smoke`** — a 37-check end-to-end test against a live server +
+  **`npm run smoke`** — an 83-check end-to-end test against a live server +
   Postgres + Redis covering invite lifecycle, token rotation and replay
   rejection, DM idempotency, real-time delivery between two sockets, duplicate
   suppression, membership enforcement, unread counts, typing, read receipts,

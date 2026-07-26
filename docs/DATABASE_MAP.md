@@ -1,6 +1,6 @@
 # Database Map — PostgreSQL & Redis
 
-How the two datastores are wired up, what lives where, and how they relate. See also [ARCHITECTURE.md](ARCHITECTURE.md) for the broader system design.
+How the two datastores are wired up, what lives where, and how they relate. See also [ARCHITECTURE.md](ARCHITECTURE.md) for the broader system design, and [EMAIL_SETUP.md](EMAIL_SETUP.md) for the one piece of outbound-facing config (SMTP) that isn't a datastore concern but lives in the same `config.ts`.
 
 ## TL;DR
 
