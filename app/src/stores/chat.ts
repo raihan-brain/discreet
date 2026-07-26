@@ -16,6 +16,7 @@ import {
   previewText,
 } from "../lib/contentTypes.js";
 import { prepareImage } from "../lib/images.js";
+import { setUnreadBadge } from "../lib/badge.js";
 import { getLocalPrivateKeyJwk } from "../lib/e2ee.js";
 import type {
   AttachmentDescriptor,
@@ -182,6 +183,7 @@ export const useChatStore = defineStore("chat", () => {
   );
   watch(totalUnread, (n) => {
     document.title = n > 0 ? `(${n}) Chat` : "Chat";
+    setUnreadBadge(n);
   });
 
   function chatName(chat: ChatDto): string {
@@ -614,7 +616,14 @@ export const useChatStore = defineStore("chat", () => {
       contentType: message.contentType,
       createdAt: message.createdAt,
     };
-    if (message.chatId === activeChatId.value && !activeChatDetached.value) {
+    // Only auto-mark-read if the active chat is actually being looked at —
+    // an "active" chat behind a minimized/unfocused window is still unread.
+    const isActiveAndVisible =
+      message.chatId === activeChatId.value &&
+      !activeChatDetached.value &&
+      document.visibilityState === "visible" &&
+      document.hasFocus();
+    if (isActiveAndVisible) {
       markActiveChatRead();
     } else if (message.senderId !== auth.user?.id) {
       chat.unreadCount += 1;
@@ -773,6 +782,14 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
+  // Catches up the active chat's read state (and thus the badge/title) once
+  // the window is actually looked at again after being minimized/unfocused.
+  function onWindowFocused(): void {
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      markActiveChatRead();
+    }
+  }
+
   async function init(): Promise<void> {
     await Promise.all([loadChats(), loadSpaces()]);
     socket = new ChatSocket(handleEvent, () => void resync());
@@ -780,9 +797,13 @@ export const useChatStore = defineStore("chat", () => {
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
       void Notification.requestPermission();
     }
+    window.addEventListener("focus", onWindowFocused);
+    document.addEventListener("visibilitychange", onWindowFocused);
   }
 
   function teardown(): void {
+    window.removeEventListener("focus", onWindowFocused);
+    document.removeEventListener("visibilitychange", onWindowFocused);
     socket?.close();
     socket = null;
     connected.value = false;
@@ -804,6 +825,7 @@ export const useChatStore = defineStore("chat", () => {
     highlightMessageId.value = null;
     onlineUserIds.value = new Set();
     document.title = "Chat";
+    setUnreadBadge(0);
   }
 
   return {

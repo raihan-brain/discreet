@@ -22,8 +22,10 @@ alternative) and end-to-end flow diagrams for message send, reconnect, and
 invite redemption. `docs/DATABASE_MAP.md` has the full schema and exactly
 what lives in Postgres vs. Redis. `docs/EMAIL_SETUP.md` has the outbound
 email setup (SMTP config, the pluggable `Emailer` interface, provider
-gotchas). Don't duplicate that material here — this file is command
-reference + cross-cutting orientation only.
+gotchas). `docs/HOSTING_SECURITY.md` has the VPS-hardening checklist for a
+self-managed deployment (SSH/firewall/backups) if that path is ever taken
+instead of the managed Cloud Run path. Don't duplicate that material here —
+this file is command reference + cross-cutting orientation only.
 
 ## Commands
 

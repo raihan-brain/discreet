@@ -11,6 +11,7 @@ Companion documents:
 [README (setup & API)](../README.md) ·
 [Database map (Postgres & Redis, table by table)](DATABASE_MAP.md) ·
 [Email/SMTP setup](EMAIL_SETUP.md) ·
+[Hosting security (self-managed VPS checklist)](HOSTING_SECURITY.md) ·
 [CLAUDE.md (AI agent orientation + commands)](../CLAUDE.md)
 
 ---
