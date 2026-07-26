@@ -152,10 +152,9 @@ describe("verifyInviteEmail", () => {
     await expect(verifyInviteEmail("t")).rejects.toMatchObject({ status: 400 });
   });
 
-  it("is idempotent when already verified: returns the code, sends nothing", async () => {
+  it("rejects a second visit to an already-verified link (single-use)", async () => {
     runTx(router([[/for update/, [{ ...INVITE_ROW, used_by: null, verified_at: new Date() }]]]));
-    const res = await verifyInviteEmail("t");
-    expect(res).toEqual({ email: "invitee@example.com", code: "CODE123" });
+    await expect(verifyInviteEmail("t")).rejects.toMatchObject({ status: 400 });
     expect(send).not.toHaveBeenCalled();
   });
 

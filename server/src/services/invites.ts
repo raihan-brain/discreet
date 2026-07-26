@@ -166,8 +166,8 @@ export async function verifyInviteEmail(
     if (!inv || !inv.email) throw new ApiError(400, "invalid verification link");
     if (inv.used_by) throw new ApiError(400, "this invite has already been used");
 
-    // Already verified: idempotent no-op, just hand back the code again.
-    if (inv.verified_at) return { email: inv.email, code: inv.code };
+    // Single-use: a second visit to the same link is rejected, not replayed.
+    if (inv.verified_at) throw new ApiError(400, "this verification link has already been used");
 
     if (inv.verify_expires_at && inv.verify_expires_at < new Date()) {
       throw new ApiError(400, "this verification link has expired");

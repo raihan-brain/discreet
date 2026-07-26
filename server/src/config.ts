@@ -41,7 +41,7 @@ export const config = {
   appUrl: (env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, ""),
 
   // How long an emailed verification link stays valid.
-  inviteVerifyTtlHours: parseIntEnv(env.INVITE_VERIFY_TTL_HOURS, 48),
+  inviteVerifyTtlHours: parseIntEnv(env.INVITE_VERIFY_TTL_HOURS, 12),
 
   // Outbound email. With no SMTP_HOST we fall back to a logging transport that
   // prints the message (and any link) to the server log — enough for local dev

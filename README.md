@@ -12,6 +12,7 @@ edit & permanent delete, typing indicators, read receipts, full-text search,
 desktop notifications — all real-time over WebSockets.
 
 - **Full architecture guide** (stack rationale, alternatives, AWS/GCP deployment): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Email/SMTP setup** (how outbound mail is configured, provider gotchas, how to swap clients): [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md)
 - Original ADR: [ADR/chat-app-architecture-decisions.md](ADR/chat-app-architecture-decisions.md)
 - Implementation decisions: [ADR/adr-002-v1-implementation-amendments.md](ADR/adr-002-v1-implementation-amendments.md)
 
