@@ -114,6 +114,7 @@ instead of being sent, so the whole flow works locally without a mail server.
 ## API sketch
 
 - `POST /auth/register` `{inviteCode, email, password, displayName}` · `POST /auth/login` · `POST /auth/refresh` (rotating) · `POST /auth/logout` · `GET /auth/me`
+- `POST /auth/forgot-password` `{email}` — always 200 (no account enumeration); emails a reset link if the address has an account · `POST /auth/reset-password` `{token, newPassword}` — single-use, expires after `PASSWORD_RESET_TTL_MINUTES` (default 60), revokes all existing sessions on success
 - `POST /auth/verify-invite` `{token}` — confirms an invited email and emails back the code (public; the emailed link lands here)
 - `GET /chats` (with unread counts + last message) · `POST /chats` (`{type:"dm"}` idempotent, or `{type:"group"}`)
 - `GET /chats/:id/messages?before=|since=|around=&limit=` (keyset pagination / reconnect sync / jump-to-message)

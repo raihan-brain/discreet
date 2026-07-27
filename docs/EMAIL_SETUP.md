@@ -50,6 +50,7 @@ All of it is environment variables, read in
 | `EMAIL_FROM` | no (default `Chat <no-reply@localhost>`) | The `From:` header. **Must be a sender your SMTP provider will actually deliver for** — see gotchas below. |
 | `APP_URL` | no (default `http://localhost:5173`) | Origin used to build the links inside emails (verification + invite links). Must point at wherever users actually open the app, or the emailed links won't resolve. |
 | `INVITE_VERIFY_TTL_HOURS` | no (default `12`) | How long an emailed verification link stays valid. |
+| `PASSWORD_RESET_TTL_MINUTES` | no (default `60`) | How long an emailed password-reset link stays valid. |
 
 Local dev values live in `server/.env` (gitignored, not committed — see
 `server/.env.example` for the template with all fields commented out).
@@ -76,7 +77,7 @@ restarting after an env change).
 
 ## Where emails are actually sent from
 
-Both send sites live in
+Two of the three send sites live in
 [`server/src/services/invites.ts`](../server/src/services/invites.ts):
 
 1. **`sendVerificationEmail`** — sent by `createEmailInvite` (admin invites
@@ -88,16 +89,37 @@ Both send sites live in
    invite is ready"*. Body contains the actual invite code plus a prefilled
    `${APP_URL}/#/login?code=...&email=...` link.
 
-The verification link is **single-use**: a second visit to the same token
-(`verifyInviteEmail`) is rejected with a 400, not silently replayed. Worth
-knowing if this ever needs relaxing again — corporate email security
-scanners (Microsoft Defender for Office 365, Proofpoint, etc.) commonly
-auto-visit links inside inbound email to scan for phishing, which can burn a
-strictly single-use token before the human recipient ever clicks it. If
-verification failures start showing up for real users who swear they only
-clicked once, that's the likely cause, and the fix is making this endpoint
-idempotent again (as it originally was) rather than debugging the user's
-email client.
+The third lives in
+[`server/src/services/auth.ts`](../server/src/services/auth.ts):
+
+3. **`requestPasswordReset`** — sent when `POST /auth/forgot-password` is
+   called for an address that has an account (silent no-op otherwise — see
+   the enumeration-safety gotcha below). Subject: *"Reset your Chat
+   password"*. Body links to `${APP_URL}/#/reset-password?token=...`.
+   `POST /auth/reset-password` consumes the token, sets the new password,
+   and revokes every existing refresh token for that user — a reset kicks
+   out any other signed-in session, on the assumption that a reset was
+   triggered because a session or password was compromised.
+
+All three verification/reset links are **single-use**: a second visit to
+the same token is rejected with a 400, not silently replayed. Worth knowing
+if this ever needs relaxing again — corporate email security scanners
+(Microsoft Defender for Office 365, Proofpoint, etc.) commonly auto-visit
+links inside inbound email to scan for phishing, which can burn a strictly
+single-use token before the human recipient ever clicks it. If verification
+or reset failures start showing up for real users who swear they only
+clicked once, that's the likely cause. For the invite-verification link the
+fix would be making that endpoint idempotent again (as it originally was);
+for the password-reset link, prefer shortening `PASSWORD_RESET_TTL_MINUTES`
+and telling the user to request a fresh one, since silently replaying a
+password-reset token is a much larger security tradeoff than replaying an
+email-ownership check.
+
+**Enumeration safety**: `POST /auth/forgot-password` always returns `200`
+regardless of whether the address has an account — the response must never
+be usable to test which emails are registered. This mirrors `POST
+/auth/login`'s identical error for "unknown email" vs. "wrong password" for
+the same reason.
 
 Both are plain-text only (`text`, no `html`) today — the `Emailer` interface
 supports `html` if that's ever wanted, `SmtpEmailer` already passes it

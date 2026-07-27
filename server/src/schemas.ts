@@ -16,6 +16,15 @@ export const refreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().email().max(254),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1).max(512),
+  newPassword: z.string().min(8).max(128),
+});
+
 // E2EE blobs are opaque to the server — validated for shape, never inspected.
 const wrappedChatKeySchema = z.object({
   epk: z.record(z.unknown()), // ephemeral ECDH public key (JWK)

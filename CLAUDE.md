@@ -168,11 +168,33 @@ traps that fall out of that (modal scoping, textarea ambiguity, etc.).
   names (no per-test DB reset), which breaks name-based UI selectors on
   later runs. Reset with:
   `docker exec chat-postgres-1 psql -U chat -d chat -c "TRUNCATE users, invites RESTART IDENTITY CASCADE;"`
-- **Invite verification links are single-use** (`verifyInviteEmail` in
-  `server/src/services/invites.ts`) and expire after `INVITE_VERIFY_TTL_HOURS`
-  (12h default). If real users start reporting "I only clicked once but it
+- **Invite verification and password-reset links are single-use**
+  (`verifyInviteEmail`/`resetPassword` in `server/src/services/`) and expire
+  after `INVITE_VERIFY_TTL_HOURS` (12h) / `PASSWORD_RESET_TTL_MINUTES` (60m)
+  respectively. If real users start reporting "I only clicked once but it
   says already used," suspect a corporate email security scanner
-  pre-visiting the link, not a bug — see `docs/EMAIL_SETUP.md`.
+  pre-visiting the link, not a bug — see `docs/EMAIL_SETUP.md`. A successful
+  password reset also revokes every existing refresh token for that user —
+  expected, not a session-management bug.
 - Known **open issues** (build/typecheck bug, a minor a11y nit) are tracked
   in `ISSUES.md` at the repo root — check there before re-diagnosing
   something that's already written up.
+- **`App.vue`'s `watch(() => auth.isAuthenticated, ...)` must check
+  `router.currentRoute.value.meta.requiresAuth` before redirecting to
+  `/login`.** An earlier version redirected unconditionally on any
+  `isAuthenticated === false`, which — because the watcher's `immediate`
+  callback can fire before the router finishes resolving the initially
+  requested URL — hijacked every public route (`/verify-invite`,
+  `/reset-password`) away from the actual emailed link on a cold, logged-out
+  page load. If a public route starts silently bouncing to `/login` again,
+  this is the first place to look.
+- **Vue Router reuses the component instance, not `onMounted`, when
+  navigating between two URLs that resolve to the same route** (e.g.
+  `/reset-password` → `/reset-password?token=...`) — only the reactive
+  props/route change, so any `onMounted`-only logic that reads
+  `route.query` will miss a token/param that arrives after the first
+  mount. `ResetPasswordView.vue` hit this for real; the fix is a
+  `watch(() => route.query.whatever, ..., { immediate: true })` instead of
+  `onMounted`. Same trap would apply to `VerifyInviteView.vue` if it were
+  ever navigated to twice in one SPA session instead of always being a
+  fresh page load.

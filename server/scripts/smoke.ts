@@ -2,7 +2,7 @@
 // Exercises the full flow: invites → register → login → refresh rotation →
 // DM idempotency → WebSocket delivery → idempotent sends → unread counts.
 // Usage: npm run smoke   (server must be up; DB reachable for invite bootstrap)
-import type { webcrypto } from "node:crypto";
+import { createHash, type webcrypto } from "node:crypto";
 import { pool } from "../src/db.js";
 import { generateInviteCode } from "../src/routes/admin.js";
 
@@ -197,6 +197,75 @@ async function main(): Promise<void> {
     refreshToken: login.data.refreshToken,
   });
   ok("rotated refresh token is dead", replay.status === 401);
+
+  // -- password reset -----------------------------------------------------
+  const forgotUnknown = await req("POST", "/auth/forgot-password", {
+    email: `nobody+${run}@example.com`,
+  });
+  ok("forgot-password 200s for an unknown email (no enumeration)", forgotUnknown.status === 200);
+
+  const forgotBob = await req("POST", "/auth/forgot-password", {
+    email: `bob+${run}@example.com`,
+  });
+  ok("forgot-password accepted for a real account", forgotBob.status === 200);
+
+  const resetRow = await pool.query<{
+    reset_token_hash: string | null;
+    reset_expires_at: Date | null;
+  }>("select reset_token_hash, reset_expires_at from users where id = $1", [
+    bob.data.user.id,
+  ]);
+  ok(
+    "reset token issued and stored hashed",
+    resetRow.rows[0]?.reset_token_hash != null &&
+      (resetRow.rows[0]?.reset_expires_at as unknown as Date) > new Date(),
+  );
+
+  const badReset = await req("POST", "/auth/reset-password", {
+    token: "not-a-real-token",
+    newPassword: "irrelevant1",
+  });
+  ok("reset-password rejects an unknown token", badReset.status === 400);
+
+  // Bootstrap a known plaintext token the same way the server does (only its
+  // hash is ever persisted) so the real /auth/reset-password consumption path
+  // can be exercised over HTTP — the same trick dbInvite() uses to seed test
+  // state without needing to intercept an actual email.
+  const resetToken = `smoke-reset-token-${run}`;
+  await pool.query(
+    `update users set reset_token_hash = $1, reset_expires_at = now() + interval '1 hour'
+     where id = $2`,
+    [createHash("sha256").update(resetToken).digest("hex"), bob.data.user.id],
+  );
+
+  const doReset = await req("POST", "/auth/reset-password", {
+    token: resetToken,
+    newPassword: "newhunter3hunter3",
+  });
+  ok("reset-password succeeds with a valid token", doReset.status === 200);
+
+  const replayReset = await req("POST", "/auth/reset-password", {
+    token: resetToken,
+    newPassword: "anotherpassword1",
+  });
+  ok("reset token cannot be replayed", replayReset.status === 400);
+
+  const oldPasswordLogin = await req("POST", "/auth/login", {
+    email: `bob+${run}@example.com`,
+    password: "hunter2hunter2",
+  });
+  ok("old password no longer works", oldPasswordLogin.status === 401);
+
+  const newPasswordLogin = await req("POST", "/auth/login", {
+    email: `bob+${run}@example.com`,
+    password: "newhunter3hunter3",
+  });
+  ok("new password works", newPasswordLogin.status === 200);
+
+  const preResetRefreshDead = await req("POST", "/auth/refresh", {
+    refreshToken: refreshed.data.refreshToken,
+  });
+  ok("password reset revoked pre-existing sessions", preResetRefreshDead.status === 401);
 
   const aliceToken: string = alice.data.accessToken;
   const bobToken: string = refreshed.data.accessToken;

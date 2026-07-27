@@ -1,8 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import {
+  forgotPasswordSchema,
   loginSchema,
   refreshSchema,
   registerSchema,
+  resetPasswordSchema,
   verifyInviteSchema,
 } from "../schemas.js";
 import {
@@ -11,6 +13,8 @@ import {
   login,
   refreshTokenPair,
   registerWithInvite,
+  requestPasswordReset,
+  resetPassword,
   revokeRefreshToken,
 } from "../services/auth.js";
 import { verifyInviteEmail } from "../services/invites.js";
@@ -32,6 +36,20 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const body = loginSchema.parse(req.body);
     const user = await login(body.email, body.password);
     return { user, ...(await issueTokenPair(user.id)) };
+  });
+
+  // Always 200s regardless of whether the address has an account — the
+  // response must not be a way to enumerate registered emails.
+  app.post("/forgot-password", authLimited, async (req) => {
+    const body = forgotPasswordSchema.parse(req.body);
+    await requestPasswordReset(body.email);
+    return { ok: true };
+  });
+
+  app.post("/reset-password", authLimited, async (req) => {
+    const body = resetPasswordSchema.parse(req.body);
+    await resetPassword(body.token, body.newPassword);
+    return { ok: true };
   });
 
   // Recipient clicks the emailed verification link. Confirms the address and

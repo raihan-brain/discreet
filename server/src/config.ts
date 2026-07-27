@@ -43,6 +43,10 @@ export const config = {
   // How long an emailed verification link stays valid.
   inviteVerifyTtlHours: parseIntEnv(env.INVITE_VERIFY_TTL_HOURS, 12),
 
+  // How long an emailed password-reset link stays valid. Short-lived relative
+  // to invite links — a reset link grants control of an existing account.
+  passwordResetTtlMinutes: parseIntEnv(env.PASSWORD_RESET_TTL_MINUTES, 60),
+
   // Outbound email. With no SMTP_HOST we fall back to a logging transport that
   // prints the message (and any link) to the server log — enough for local dev
   // without a mail server. Set SMTP_* to send for real via nodemailer.

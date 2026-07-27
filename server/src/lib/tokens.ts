@@ -42,3 +42,13 @@ export function newInviteToken(): string {
 export function hashInviteToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
+
+// Password-reset tokens: same shape and same reasoning as invite tokens —
+// opaque, emailed, only the hash ever touches the DB.
+export function newResetToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function hashResetToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
