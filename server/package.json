@@ -11,6 +11,7 @@
     "build": "tsc",
     "start": "node dist/src/index.js",
     "migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
+    "setup-admin": "tsx --env-file-if-exists=.env scripts/setup-admin.ts",
     "invite": "tsx --env-file-if-exists=.env scripts/create-invite.ts",
     "smoke": "tsx --env-file-if-exists=.env scripts/smoke.ts",
     "typecheck": "tsc --noEmit",

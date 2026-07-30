@@ -43,6 +43,12 @@ export const config = {
   // How long an emailed verification link stays valid.
   inviteVerifyTtlHours: parseIntEnv(env.INVITE_VERIFY_TTL_HOURS, 12),
 
+  // First-run setup secret. Guards POST /auth/setup, the one-time route that
+  // claims an instance with no accounts yet. Required in production (the
+  // route fails closed without it); optional in dev, where an empty users
+  // table is enough. Becomes inert the moment the first account exists.
+  setupToken: env.SETUP_TOKEN || undefined,
+
   // How long an emailed password-reset link stays valid. Short-lived relative
   // to invite links — a reset link grants control of an existing account.
   passwordResetTtlMinutes: parseIntEnv(env.PASSWORD_RESET_TTL_MINUTES, 60),

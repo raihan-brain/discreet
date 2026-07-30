@@ -7,6 +7,15 @@ export const registerSchema = z.object({
   displayName: z.string().trim().min(1).max(64),
 });
 
+// First-run setup: same account fields as registerSchema, but an invite code
+// is replaced by the server-side SETUP_TOKEN (required in production only).
+export const setupSchema = z.object({
+  email: z.string().email().max(254),
+  password: z.string().min(8).max(128),
+  displayName: z.string().trim().min(1).max(64),
+  setupToken: z.string().max(256).optional(),
+});
+
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
@@ -151,9 +160,12 @@ export const setSpaceRoleSchema = z.object({
   role: z.enum(["admin", "member"]),
 });
 
+// No grantsAdmin: admin is the first-run account only (see services/setup.ts).
+// zod strips unknown keys, so an older client still sending it is ignored
+// rather than rejected. The invites.grants_admin column and its plumbing are
+// untouched — re-enabling admin invites is adding this field back.
 export const createInviteSchema = z.object({
   expiresInHours: z.number().int().positive().max(24 * 365).optional(),
-  grantsAdmin: z.boolean().optional(),
   // When present, the code is withheld and emailed only after this address is
   // verified. Omit for a manual/copy-paste invite (legacy behaviour).
   email: z.string().email().max(254).optional(),

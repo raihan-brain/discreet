@@ -49,6 +49,21 @@ export const useAuthStore = defineStore("auth", () => {
     await ensureUserKeys(input.password).catch(() => {});
   }
 
+  /**
+   * First-run setup: creates the instance's sole admin when no account exists
+   * yet. Same response shape as register, so it signs in directly — including
+   * the E2EE enrollment, which the first admin needs as much as anyone.
+   */
+  async function setup(input: {
+    email: string;
+    password: string;
+    displayName: string;
+    setupToken?: string;
+  }): Promise<void> {
+    applyAuth(await api<AuthResponse>("POST", "/auth/setup", input));
+    await ensureUserKeys(input.password).catch(() => {});
+  }
+
   async function logout(): Promise<void> {
     const refreshToken = getRefreshToken();
     if (refreshToken) {
@@ -67,5 +82,5 @@ export const useAuthStore = defineStore("auth", () => {
   }
   setUnauthenticatedHandler(sessionExpired);
 
-  return { user, isAuthenticated, login, register, logout, sessionExpired };
+  return { user, isAuthenticated, login, register, setup, logout, sessionExpired };
 });

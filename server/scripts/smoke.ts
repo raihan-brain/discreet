@@ -181,6 +181,45 @@ async function main(): Promise<void> {
   const adminAsBob = await req("POST", "/admin/invites", {}, bob.data.accessToken);
   ok("non-admin cannot mint invites", adminAsBob.status === 403);
 
+  // -- first-run setup is closed once an account exists -------------------
+  // The positive path (claiming an empty instance) can't run here without
+  // truncating users — it's covered by test/setup.test.ts. What matters at
+  // runtime is that the route is inert on a populated DB.
+  const setupStatus = await req("GET", "/auth/setup-status");
+  ok(
+    "setup-status reports setup complete",
+    setupStatus.status === 200 &&
+      setupStatus.data.needsSetup === false &&
+      setupStatus.data.tokenRequired === undefined,
+  );
+
+  const lateSetup = await req("POST", "/auth/setup", {
+    email: `usurper+${run}@example.com`,
+    password: "password123",
+    displayName: "Usurper",
+  });
+  ok("setup refused once an account exists", lateSetup.status === 409);
+
+  // Admin belongs to the first-run account only: grantsAdmin is stripped from
+  // the invite schema and hardcoded false, so asking for it changes nothing.
+  // Asserted by reading the stored invite back rather than by registering a
+  // user with it — /auth/register is rate-limited at 10/min, and smoke already
+  // sits close enough to that ceiling that back-to-back runs would 429.
+  const adminAttempt = await req(
+    "POST",
+    "/admin/invites",
+    { grantsAdmin: true },
+    alice.data.accessToken,
+  );
+  const listed = await req("GET", "/admin/invites", undefined, alice.data.accessToken);
+  const stored = listed.data.invites?.find(
+    (i: { code: string }) => i.code === adminAttempt.data.code,
+  );
+  ok(
+    "invite cannot grant admin via the API",
+    adminAttempt.status === 201 && stored && stored.grantsAdmin === false,
+  );
+
   // -- login + refresh rotation ------------------------------------------
   const login = await req("POST", "/auth/login", {
     email: `bob+${run}@example.com`,

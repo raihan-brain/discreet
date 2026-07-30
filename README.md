@@ -43,7 +43,8 @@ powershell -ExecutionPolicy Bypass -File scripts\stop.ps1    # stop everything
 `server/.env`, and opens the two dev-server windows. Add `-Background` to run
 them headless with logs in `scripts/logs/`. `stop.ps1` kills this repo's dev
 servers and stops the containers (data persists; add `-Down` to also remove
-them). Mint the first admin invite once with `cd server; npm run invite -- --admin`.
+them). Then open http://localhost:5173 — with no accounts yet the app offers a
+one-time setup page that creates the admin account.
 
 <details><summary>Manual steps (or non-Windows)</summary>
 
@@ -57,15 +58,15 @@ copy .env.example .env      # cp on macOS/Linux
 npm install
 npm run dev
 
-# 3. Mint the first invite (grants admin)
-npm run invite -- --admin
-
-# 4. Frontend
+# 3. Frontend
 cd ../app
 npm install
 npm run dev                 # browser dev at http://localhost:5173
 # or, with Rust installed:
 npm run tauri dev           # desktop window
+
+# 4. Open the app. With no accounts yet it shows a one-time setup page
+#    (/#/setup) that creates the admin. Everyone else joins by invite.
 ```
 
 </details>
@@ -98,7 +99,8 @@ instead of being sent, so the whole flow works locally without a mail server.
 | `npm test` | unit tests (vitest) |
 | `npm run smoke` | end-to-end test against a running server: auth, invites, WS delivery, dedupe, unread counts |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run invite -- [--admin] [--expires-hours=48]` | mint an invite from the CLI |
+| `npm run setup-admin` | create the first admin from the CLI (prompts for a password) — same thing the in-app setup page does |
+| `npm run invite -- [--admin] [--expires-hours=48]` | mint an invite from the CLI; `--admin` is the recovery path if the admin account is lost (the API never grants admin) |
 | `npm run migrate` | apply migrations standalone |
 
 ## App commands (in `app/`)

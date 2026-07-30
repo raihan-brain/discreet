@@ -5,6 +5,7 @@ import {
   refreshSchema,
   registerSchema,
   resetPasswordSchema,
+  setupSchema,
   verifyInviteSchema,
 } from "../schemas.js";
 import {
@@ -18,13 +19,31 @@ import {
   revokeRefreshToken,
 } from "../services/auth.js";
 import { verifyInviteEmail } from "../services/invites.js";
+import { createFirstAdmin, getSetupStatus } from "../services/setup.js";
 
 // Brute-force protection on everything that touches credentials.
 const authLimited = {
   config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
 };
 
+// Tighter still: /setup is the one endpoint where guessing a server-side
+// secret would win something.
+const setupLimited = {
+  config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
+};
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
+  // First-run setup. Public by necessity — there is no account to authenticate
+  // as yet — and inert the moment one exists. See services/setup.ts.
+  app.get("/setup-status", authLimited, async () => getSetupStatus());
+
+  app.post("/setup", setupLimited, async (req, reply) => {
+    const body = setupSchema.parse(req.body);
+    const user = await createFirstAdmin(body);
+    reply.code(201);
+    return { user, ...(await issueTokenPair(user.id)) };
+  });
+
   app.post("/register", authLimited, async (req, reply) => {
     const body = registerSchema.parse(req.body);
     const user = await registerWithInvite(body);

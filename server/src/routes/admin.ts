@@ -19,10 +19,13 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
     // Email invite: mint the code but withhold it — it's emailed only after the
     // recipient verifies the address. Returns a pending invite, never the code.
+    // grantsAdmin is hardcoded false on both paths: admin belongs to the
+    // first-run account (services/setup.ts), and the only other way to mint an
+    // admin invite is the CLI, which needs DB access. See ADR-003.
     if (body.email) {
       const invite = await createEmailInvite({
         email: body.email,
-        grantsAdmin: body.grantsAdmin ?? false,
+        grantsAdmin: false,
         expiresInHours: body.expiresInHours ?? null,
         createdBy: req.userId,
       });
@@ -38,7 +41,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
                case when $4::int is null then null
                     else now() + make_interval(hours => $4::int) end)
        returning code, expires_at`,
-      [code, req.userId, body.grantsAdmin ?? false, body.expiresInHours ?? null],
+      [code, req.userId, false, body.expiresInHours ?? null],
     );
     reply.code(201);
     return {

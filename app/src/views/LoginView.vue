@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../lib/api.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -21,6 +21,19 @@ const inviteCode = ref(prefillCode);
 const error = ref("");
 const busy = ref(false);
 const forgotSent = ref(false);
+
+// A brand-new server has no account to sign in with and no admin to invite you,
+// so sign-in is a dead end — send the first visitor to /setup instead. Checked
+// here rather than in a router guard, which would make every navigation await a
+// round-trip. Failures are ignored: the sign-in form is the right fallback.
+const needsSetup = ref(false);
+onMounted(() => {
+  void api<{ needsSetup: boolean }>("GET", "/auth/setup-status")
+    .then((status) => {
+      needsSetup.value = status.needsSetup;
+    })
+    .catch(() => {});
+});
 
 async function submit(): Promise<void> {
   error.value = "";
@@ -83,6 +96,18 @@ const tabClass = (active: boolean) =>
     >
       <h1 class="text-[26px] font-bold">Chat</h1>
       <p class="-mt-2 mb-1 text-sm text-dim">Private, invite-only.</p>
+
+      <div
+        v-if="needsSetup"
+        class="flex flex-col gap-2 rounded-[10px] border border-edge bg-panel-2 p-3"
+      >
+        <p class="text-[13px] text-dim">
+          This server has no accounts yet. Set it up to create the admin account.
+        </p>
+        <button type="button" class="btn" @click="router.push('/setup')">
+          Set up this server
+        </button>
+      </div>
 
       <div v-if="mode !== 'forgot'" class="grid grid-cols-2 gap-1.5">
         <button type="button" :class="tabClass(mode === 'login')" @click="mode = 'login'">

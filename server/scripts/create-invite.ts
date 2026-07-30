@@ -1,7 +1,10 @@
-// Bootstrap invite generator — runs directly against the DB, so it works
-// before any admin account exists. Usage:
+// Invite generator — runs directly against the DB, so it works before any
+// admin account exists. The normal first-run path is now the in-app setup page
+// (services/setup.ts); this stays as the recovery path for when the sole admin
+// account is lost, and is the only remaining way to mint an admin invite —
+// POST /admin/invites always sets grants_admin false. See ADR-003.
 //   npm run invite                       plain invite
-//   npm run invite -- --admin            invite that grants admin
+//   npm run invite -- --admin            invite that grants admin (recovery)
 //   npm run invite -- --expires-hours=48 invite valid for 48h
 import { pool } from "../src/db.js";
 import { generateInviteCode } from "../src/routes/admin.js";

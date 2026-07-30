@@ -48,9 +48,10 @@ npm run typecheck     # tsc --noEmit
 npm test              # vitest run — all unit tests
 npx vitest run test/invites.test.ts        # single test file
 npx vitest run -t "rejects an unknown token"  # single test by name
-npm run smoke          # 83-check live e2e test against a *running* server (see below)
+npm run smoke          # 86-check live e2e test against a *running* server (see below)
 npm run migrate         # apply SQL migrations standalone (server/migrations/*.sql)
-npm run invite -- --admin [--expires-hours=48]   # mint an invite from the CLI (works before any account exists — bootstraps the first admin)
+npm run setup-admin      # create the first admin from the CLI (prompts for password; refuses once any account exists)
+npm run invite -- --admin [--expires-hours=48]   # mint an invite from the CLI (recovery path only — first admin now comes from the in-app setup page)
 ```
 `npm run smoke` needs the full stack up (`npm run dev` + Postgres + Redis)
 and hits a live `http://127.0.0.1:8787`. It's the deployment gate — covers
@@ -105,6 +106,17 @@ state — reconnecting clients resync from Postgres (`GET
 instance works with `REDIS_URL` unset and why going to 2+ instances is a
 config change, not a code change.
 
+**First-run setup** (`services/setup.ts`): a fresh DB has no accounts, and
+registering needs an invite while minting an invite needs an admin. `GET
+/auth/setup-status` + `POST /auth/setup` break that cycle by creating the sole
+admin, gated purely on `users` being empty — so the routes go permanently
+inert once anyone registers. In production they additionally require
+`SETUP_TOKEN` (fail closed: unset means 503, never "open"). Concurrency uses
+`pg_advisory_xact_lock`, not `SELECT … FOR UPDATE`, because an empty table has
+no row to lock. Admin is **first-user-only**: `POST /admin/invites` hardcodes
+`grants_admin` false, and `npm run invite -- --admin` is the deliberate
+recovery path. See ADR-003.
+
 **Auth**: 15-min HS256 access JWTs + rotating opaque refresh tokens (stored
 SHA-256-hashed, dead-on-replay). Every message read/write is authorized in
 the SQL itself (join against `chat_members`), not just in route middleware —
@@ -144,6 +156,12 @@ traps that fall out of that (modal scoping, textarea ambiguity, etc.).
   delete/edit/E2EE-key-upload in the real browser while all 83 smoke checks
   passed. For UI-layer changes, drive the actual browser (Playwright is not
   installed as a project dependency — install it ad-hoc if needed).
+- **`npm run smoke` can't be run twice inside a minute.** `/auth/register` is
+  rate-limited to 10/min per IP and one smoke run spends 5 of those, so a
+  back-to-back run trips the limiter and fails at `admin registers via invite`
+  — which looks like a broken invite flow but is a 429. Wait ~60s between
+  runs, and prefer asserting new behaviour by reading state back over adding
+  another registration.
 - **Windows: `127.0.0.1` vs `localhost` are not interchangeable here.** The
   *backend* binds IPv4 only — use `127.0.0.1:8787`. The Vite *frontend* dev
   server listens IPv6-only — use `localhost:5173`, not `127.0.0.1:5173`
