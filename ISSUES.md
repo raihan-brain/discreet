@@ -34,7 +34,7 @@ smoke test, not re-driven through the UI).
 
 ## Open issues
 
-### 1. `npm run typecheck` / `npm run build` fail in `server/` (real, confirmed)
+### 1. ~~`npm run typecheck` / `npm run build` fail in `server/`~~ — FIXED 2026-07-31
 
 ```
 test/invites.test.ts(214,16): error TS2322: Type 'Date' is not assignable to type 'null | undefined'.
@@ -56,9 +56,13 @@ wasn't caught by CI-equivalent local checks until this sweep. It does break
 `npm run build` (used for the production Docker image / Cloud Run deploy)
 and `npm run typecheck`.
 
-Fix: give `INVITE_ROW` (or the `base` copy at line 212) an explicit type with
-the real column types, e.g. `Date | null` for `used_at`/`verified_at` and
-`string | null` for `used_by_name`, instead of relying on inference.
+Fix applied: `InviteRow` is now exported from `server/src/services/invites.ts`
+and `INVITE_ROW` in the test is annotated with it (`const INVITE_ROW:
+InviteRow = { … }`) via a type-only import — reusing the production interface
+rather than restating the column types, so the fixture stays honest if the
+invite columns change. The `import type` is erased at compile time, so it does
+not evaluate the module ahead of the file's `vi.mock` calls. `npm run
+typecheck`, `npm run build`, and `npm test` (80/80) all pass in `server/`.
 
 ### 2. Minor: duplicate accessible name "Sign in" on the login screen (cosmetic/testability)
 

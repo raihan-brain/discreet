@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Type-only, so it is erased at compile time and never evaluates the module
+// ahead of the vi.mock calls below.
+import type { InviteRow } from "../src/services/invites.js";
 
 // The invites service is DB- and email-coupled; mock both seams so these are
 // true unit tests (no pg pool, no mail). db.js is mocked before import so the
@@ -41,7 +44,7 @@ function router(routes: Array<[RegExp, unknown[]]>) {
   };
 }
 
-const INVITE_ROW = {
+const INVITE_ROW: InviteRow = {
   code: "CODE123",
   email: "invitee@example.com",
   grants_admin: false,

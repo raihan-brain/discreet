@@ -30,7 +30,7 @@ export interface InviteDto {
   usedByName: string | null;
 }
 
-interface InviteRow {
+export interface InviteRow {
   code: string;
   email: string | null;
   grants_admin: boolean;
