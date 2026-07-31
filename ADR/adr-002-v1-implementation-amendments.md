@@ -216,3 +216,94 @@ consistency with §6/§8).
 
 **Deferred:** per-channel overwrites (private channels), space-scoped invite
 codes, admin deletion of others' messages, channel reordering/categories.
+
+## 10. Presence privacy scoping (v1.5, 2026-07-30)
+
+**Problem found:** presence (`online`/`offline`) was broadcast with
+`recipients: "all"` — every connected user learned every other user's
+online status, including people they'd never shared a chat with. Not
+appropriate for an app whose whole premise is a private, invite-gated
+circle where not everyone necessarily knows everyone.
+
+**Fix:** presence is now scoped to *contacts* — anyone you share at least
+one chat (DM, group, or space channel) with. `services/chats.ts` gained
+`contactIds(userId)`, a single query over `chat_members` (a self-join,
+since space-channel membership is already materialized there — see §9).
+`ws/handler.ts` uses it in three places: the connect/disconnect broadcast
+recipients, and the `ready` snapshot is filtered to online users who are
+contacts. `ws/hub.ts` gained `isOnline(userId)` for a synchronous local
+check.
+
+**Edge case handled:** creating a brand-new DM makes two users contacts of
+each other *right now*, but neither gets a presence update from the
+other's *next* connect/disconnect toggle (that toggle is scoped to
+contacts as of its own time). `createDm()` in `services/chats.ts` syncs
+each side's current online status at chat-creation time so the DM's
+online indicator is correct immediately, not just after the next
+reconnect.
+
+**Known limitation, unchanged from before this fix:** `hub.ts`'s socket
+registry is per-instance (see §3's fanout model) — the `ready` snapshot
+only reflects users connected to the *same* server instance. Irrelevant
+at family scale (single instance, `REDIS_URL` unset); would need
+attention if presence is ever made instance-agnostic under horizontal
+scaling.
+
+Regression coverage lives in `scripts/smoke.ts`: a registered stranger
+with no shared chat must not appear in another user's `ready` snapshot,
+and must not trigger a presence event to users who aren't their contacts.
+
+## 11. Friends & mute (v1.6, 2026-07-30)
+
+Two new tables, `friendships` and `mutes` (`migrations/009_friends_and_mutes.sql`),
+plus `services/friends.ts` / `services/mutes.ts` and their route files.
+
+**Friends are instant and mutual, no request/accept step.** Everyone in
+this app is already invite-vetted and can already DM anyone (`GET
+/users`) — friending doesn't gate anything, it's a lightweight, symmetric
+relationship used for organizing a "people I know" list and as a mute
+target. One row per unordered pair (`user_id_a < user_id_b`), the same
+"sorted pair = idempotent" idiom as `chats.dm_key`. Unfriending doesn't
+touch existing chats or revoke DM ability.
+
+**Mute is person-wide, not per-chat**, and directed (`mutes.muter_id` →
+`muted_id`): muting someone silences them in your DM *and* in any group
+chat/space channel you both belong to; other members of those chats still
+notify normally. This is a deliberate deviation from WhatsApp's actual
+behavior (which mutes a *chat*, not a *person*) — chosen because "stop
+this specific person from bothering me everywhere" was the explicit ask.
+
+**Mute enforcement is entirely client-side.** `expiresAt` (null =
+indefinite, same lazy-expiry convention as `invites.expires_at` — no cron
+sweep) is only ever consulted by `app/src/stores/friends.ts`'s
+`isMuted()`, called from `maybeNotify()` in `stores/chat.ts` right before
+the desktop `Notification` call. The server never filters `message.new`
+recipients for mute — message delivery, unread counts, and the title-bar
+badge are **unaffected** by mute; only the OS notification popup/sound is
+suppressed. This was a conscious choice over server-side recipient
+filtering: it keeps the well-tested message pipeline
+(`services/messages.ts`) completely untouched, and matches actual
+WhatsApp behavior (a muted chat still shows unread, it just doesn't ping
+you) rather than the more aggressive "fully invisible" alternative.
+
+**Friendship and mute are decoupled on purpose.** Muting doesn't require
+an active friendship, and unfriending someone doesn't delete an existing
+mute of them — it just becomes visible only in the "Muted" tab (not the
+"Friends" tab) so it's never orphaned somewhere the user can't find it to
+undo.
+
+**Duration presets** (`"1h" | "1d" | "forever"`) map to
+`now() + make_interval(secs => $n)` / `null`, parameterized (not
+string-interpolated) per this codebase's existing `make_interval`
+convention in `services/auth.ts`.
+
+**New WS events**: `friend.added`/`friend.removed` (pushed to the *other*
+party only — the actor gets the result from their own REST response, same
+pattern as `chat.created`), `mute.updated`/`mute.removed` (pushed to the
+*muter's own* other sessions/devices for multi-device sync, the same
+"recipients include the actor" pattern the `read` event already uses).
+
+**Deferred:** no friend-request/accept flow, no "block" (distinct from
+mute — a block would also prevent messaging), no server-side push
+suppression for users with no active session (mute only matters to a live
+desktop notification, so this doesn't apply), no bulk/"mute all" action.

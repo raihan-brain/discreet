@@ -55,6 +55,10 @@ class Hub {
     return [...this.sockets.keys()];
   }
 
+  isOnline(userId: string): boolean {
+    return (this.sockets.get(userId)?.size ?? 0) > 0;
+  }
+
   /**
    * Protocol-level pings every 30s; sockets that miss a round trip are
    * terminated so dead connections (dropped networks, Cloud Run timeouts)

@@ -27,6 +27,7 @@ import type {
   SpaceDto,
 } from "../types.js";
 import { useAuthStore } from "./auth.js";
+import { useFriendsStore } from "./friends.js";
 
 const LOCKED_PLACEHOLDER = "🔒 Encrypted message (unable to decrypt on this device)";
 
@@ -40,6 +41,7 @@ const TYPING_THROTTLE_MS = 2000;
 
 export const useChatStore = defineStore("chat", () => {
   const auth = useAuthStore();
+  const friends = useFriendsStore();
 
   const chats = ref<ChatDto[]>([]);
   const spaces = ref<SpaceDto[]>([]);
@@ -202,6 +204,12 @@ export const useChatStore = defineStore("chat", () => {
     if (chat.isGroup) return false;
     const other = chat.members.find((m) => m.id !== auth.user?.id);
     return other !== undefined && onlineUserIds.value.has(other.id);
+  }
+
+  function isMutedChat(chat: ChatDto): boolean {
+    if (chat.isGroup) return false;
+    const other = chat.members.find((m) => m.id !== auth.user?.id);
+    return other !== undefined && friends.isMuted(other.id);
   }
 
   async function loadChats(): Promise<void> {
@@ -634,6 +642,7 @@ export const useChatStore = defineStore("chat", () => {
 
   function maybeNotify(message: MessageDto): void {
     if (message.senderId === auth.user?.id) return;
+    if (friends.isMuted(message.senderId)) return;
     if (typeof Notification === "undefined" || Notification.permission !== "granted")
       return;
     const inView =
@@ -680,6 +689,18 @@ export const useChatStore = defineStore("chat", () => {
         onlineUserIds.value = next;
         break;
       }
+      case "friend.added":
+        friends.applyFriendAdded(event.userId);
+        break;
+      case "friend.removed":
+        friends.applyFriendRemoved(event.userId);
+        break;
+      case "mute.updated":
+        friends.applyMuteUpdated(event);
+        break;
+      case "mute.removed":
+        friends.applyMuteRemoved(event.userId);
+        break;
       case "message.ack":
         await decryptInbound(event.message);
         resolvePending(event.message);
@@ -791,7 +812,7 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   async function init(): Promise<void> {
-    await Promise.all([loadChats(), loadSpaces()]);
+    await Promise.all([loadChats(), loadSpaces(), friends.loadFriends(), friends.loadMutes()]);
     socket = new ChatSocket(handleEvent, () => void resync());
     void socket.connect();
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -856,6 +877,7 @@ export const useChatStore = defineStore("chat", () => {
     chatName,
     chatNameById,
     isOnline,
+    isMutedChat,
     loadChats,
     openChat,
     openChatAt,

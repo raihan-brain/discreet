@@ -93,6 +93,47 @@ export interface ChatDto {
   memberReads: Record<string, number>;
 }
 
+export interface FriendDto extends MemberDto {
+  isMuted: boolean;
+  mutedUntil: string | null;
+}
+
+export interface FriendRow {
+  id: string;
+  display_name: string;
+  is_muted: boolean;
+  muted_until: Date | null;
+}
+
+export function toFriendDto(row: FriendRow): FriendDto {
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    isMuted: row.is_muted,
+    mutedUntil: row.muted_until?.toISOString() ?? null,
+  };
+}
+
+export interface MuteDto {
+  userId: string;
+  displayName: string;
+  expiresAt: string | null;
+}
+
+export interface MuteRow {
+  user_id: string;
+  display_name: string;
+  expires_at: Date | null;
+}
+
+export function toMuteDto(row: MuteRow): MuteDto {
+  return {
+    userId: row.user_id,
+    displayName: row.display_name,
+    expiresAt: row.expires_at?.toISOString() ?? null,
+  };
+}
+
 export interface UserRow {
   id: string;
   email: string;

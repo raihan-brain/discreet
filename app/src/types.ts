@@ -86,6 +86,17 @@ export interface ChatDto {
   memberReads: Record<string, number>;
 }
 
+export interface FriendDto extends MemberDto {
+  isMuted: boolean;
+  mutedUntil: string | null;
+}
+
+export interface MuteDto {
+  userId: string;
+  displayName: string;
+  expiresAt: string | null;
+}
+
 export type ServerEvent =
   | { type: "ready"; onlineUserIds: string[] }
   | { type: "message.new"; message: MessageDto }
@@ -104,6 +115,10 @@ export type ServerEvent =
   | { type: "typing"; chatId: string; userId: string }
   | { type: "read"; chatId: string; userId: string; lastReadMessageId: number }
   | { type: "presence"; userId: string; online: boolean }
+  | { type: "friend.added"; userId: string }
+  | { type: "friend.removed"; userId: string }
+  | { type: "mute.updated"; userId: string; expiresAt: string | null }
+  | { type: "mute.removed"; userId: string }
   | { type: "pong" }
   | { type: "error"; message: string };
 

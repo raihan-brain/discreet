@@ -87,6 +87,8 @@ Extension: `pgcrypto` (for `gen_random_uuid()`), enabled in `001_init.sql`.
 | `attachments` | `id` uuid PK, `chat_id`, `uploader_id`, `mime`, `byte_size`, `encrypted`, `storage_key` | attachment metadata only — blob bytes live in `server/src/lib/blobStore.ts` (local disk by default), not Postgres |
 | `spaces` | `id` uuid PK, `name`, `owner_id` | guild/workspace-style grouping |
 | `space_members` | `(space_id, user_id)` PK, `role` (`owner`/`admin`/`member`) | space membership + roles |
+| `friendships` | `(user_id_a, user_id_b)` PK with `user_id_a < user_id_b`, `created_by` | mutual, instant friend relationship — one row per unordered pair, same "sorted pair" idiom as `chats.dm_key` |
+| `mutes` | `(muter_id, muted_id)` PK, `expires_at` (null = indefinite) | directed, person-wide notification mute; lazily expired (`expires_at is null or expires_at > now()`), no cron sweep — see ADR-002 §10/§11 |
 
 ### Who queries it
 All via `query()`/`withTransaction()` from `server/src/db.ts`:
@@ -94,6 +96,8 @@ All via `query()`/`withTransaction()` from `server/src/db.ts`:
 - `services/chats.ts` — chat list/detail, DM/group creation, membership checks
 - `services/spaces.ts` — spaces/channels CRUD, roles
 - `services/attachments.ts` — attachment metadata CRUD
+- `services/friends.ts` — add/remove/list friends (symmetric sorted-pair queries), also joins `mutes` to fill in each friend's mute state in one round trip
+- `services/mutes.ts` — mute/unmute/list mutes; the only place `mutes.expires_at` is written
 - `services/auth.ts` — invite redemption (`select ... for update` row lock), registration, login, refresh-token lifecycle
 - `routes/users.ts`, `routes/keys.ts`, `routes/admin.ts`, `plugins/auth.ts` — user lookups, admin ops, token verification
 - `routes/health.ts` — `/healthz` does `select 1` as a liveness probe
@@ -132,7 +136,14 @@ export async function startPubSub(onEvent: (event: BusEvent) => void) {
 - Wired up in `server/src/index.ts:12`: `startPubSub((e) => hub.deliver(e.recipients, e.event))`.
 
 ### What flows through it
-`BusEvent { recipients: string[] | "all"; event: ServerEvent }` (`server/src/events.ts`). Event types: `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `chat.deleted`, `space.updated`, `space.removed`, `typing`, `read`, `presence`, `pong`, `error`. Each instance deserializes and routes to its own locally-connected sockets via `hub.deliver()` (`server/src/ws/hub.ts`, an in-memory `Map<userId, Set<socket>>`).
+`BusEvent { recipients: string[] | "all"; event: ServerEvent }` (`server/src/events.ts`). Event types: `message.new`, `message.ack`, `message.updated`, `message.deleted`, `chat.created`, `chat.deleted`, `space.updated`, `space.removed`, `typing`, `read`, `presence`, `friend.added`, `friend.removed`, `mute.updated`, `mute.removed`, `pong`, `error`. Each instance deserializes and routes to its own locally-connected sockets via `hub.deliver()` (`server/src/ws/hub.ts`, an in-memory `Map<userId, Set<socket>>`).
+
+Two events are recipient-scoped in ways worth calling out: `presence` only
+goes to *contacts* (users who share a chat with the subject — see ADR-002
+§10, `services/chats.ts`'s `contactIds()`), not `"all"`; and
+`mute.updated`/`mute.removed` go only to the *muter's own* other
+sessions/devices (multi-device sync), the same "recipients include the
+actor" pattern `read` already uses.
 
 ### Config
 `server/src/config.ts:12`, env var `REDIS_URL` (optional):

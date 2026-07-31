@@ -156,6 +156,15 @@ export const addSpaceMemberSchema = z.object({
   userId: z.string().uuid(),
 });
 
+// --- friends & mutes ----------------------------------------------------
+export const friendParamsSchema = z.object({ userId: z.string().uuid() });
+export const addFriendSchema = z.object({ userId: z.string().uuid() });
+export const muteParamsSchema = z.object({ userId: z.string().uuid() });
+export const muteUserSchema = z.object({
+  userId: z.string().uuid(),
+  duration: z.enum(["1h", "1d", "forever"]),
+});
+
 export const setSpaceRoleSchema = z.object({
   role: z.enum(["admin", "member"]),
 });

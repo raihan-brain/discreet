@@ -346,6 +346,9 @@ async function main(): Promise<void> {
   ok("sender gets ack", ack.clientMsgId === clientMsgId && ack.message.id > 0);
   const delivered = await wsBob.nextOfType("message.new");
   ok("recipient gets message in real time", delivered.message.content === "hello bob!");
+  // Alice is also a chat member, so she gets her own message.new broadcast
+  // in addition to the ack — drain it so later idle() checks aren't fooled.
+  await wsAlice.nextOfType("message.new");
 
   // duplicate send (same clientMsgId) must not create a second message
   const dup = await req(
@@ -375,6 +378,21 @@ async function main(): Promise<void> {
     eve.data.accessToken,
   );
   ok("non-member cannot read messages", intrusion.status === 403);
+
+  // -- presence privacy: strangers must not see each other's online status --
+  const wsEve = new WsClient(eve.data.accessToken);
+  await wsEve.waitOpen();
+  const readyEve = await wsEve.nextOfType("ready");
+  ok(
+    "stranger's ready snapshot excludes alice/bob (no shared chat)",
+    !readyEve.onlineUserIds.includes(alice.data.user.id) &&
+      !readyEve.onlineUserIds.includes(bob.data.user.id),
+  );
+  ok(
+    "alice/bob get no presence event for a stranger's connection",
+    (await wsAlice.idle(500)) === null && (await wsBob.idle(500)) === null,
+  );
+  wsEve.close();
 
   // -- unread counts + read state -------------------------------------------
   const bobChats = await req("GET", "/chats", undefined, bobToken);
@@ -784,6 +802,65 @@ async function main(): Promise<void> {
   ok("owner deletes space", delSpace.status === 200);
   const generalGone = await pool.query("select 1 from chats where id = $1", [generalId]);
   ok("space channels cascade-deleted", generalGone.rowCount === 0);
+
+  // -- friends (instant, mutual) + mutes (person-wide, duration presets) ------
+  const bobId: string = bob.data.user.id;
+
+  const addFriend = await req("POST", "/friends", { userId: bobId }, aliceToken);
+  ok("friend added", addFriend.status === 201);
+  await wsBob.nextOfType("friend.added");
+
+  const aliceFriends = await req("GET", "/friends", undefined, aliceToken);
+  ok("alice sees bob as a friend", aliceFriends.data.friends.some((f: any) => f.id === bobId));
+  const bobFriends = await req("GET", "/friends", undefined, bobToken);
+  ok(
+    "friendship is symmetric — bob sees alice too",
+    bobFriends.data.friends.some((f: any) => f.id === alice.data.user.id),
+  );
+
+  const dupeFriend = await req("POST", "/friends", { userId: bobId }, aliceToken);
+  ok("duplicate friend add rejected", dupeFriend.status === 409);
+
+  const mute1h = await req("POST", "/mutes", { userId: bobId, duration: "1h" }, aliceToken);
+  const inAboutAnHour =
+    mute1h.data.mute.expiresAt &&
+    Math.abs(new Date(mute1h.data.mute.expiresAt).getTime() - (Date.now() + 3_600_000)) < 60_000;
+  ok("mute for 1h sets an expiry ~1h out", mute1h.status === 201 && inAboutAnHour);
+  await wsAlice.nextOfType("mute.updated");
+
+  const mutesAfter1h = await req("GET", "/mutes", undefined, aliceToken);
+  ok("muted list shows bob", mutesAfter1h.data.mutes.some((m: any) => m.userId === bobId));
+  const friendsShowMuted = await req("GET", "/friends", undefined, aliceToken);
+  ok(
+    "friends list reflects mute state",
+    friendsShowMuted.data.friends.find((f: any) => f.id === bobId)?.isMuted === true,
+  );
+
+  const muteForever = await req(
+    "POST",
+    "/mutes",
+    { userId: bobId, duration: "forever" },
+    aliceToken,
+  );
+  ok(
+    "re-muting forever clears the expiry (indefinite)",
+    muteForever.status === 201 && muteForever.data.mute.expiresAt === null,
+  );
+
+  const unmute = await req("DELETE", `/mutes/${bobId}`, undefined, aliceToken);
+  ok("unmute succeeds", unmute.status === 200);
+  await wsAlice.nextOfType("mute.removed");
+  const mutesAfterUnmute = await req("GET", "/mutes", undefined, aliceToken);
+  ok(
+    "muted list no longer shows bob",
+    !mutesAfterUnmute.data.mutes.some((m: any) => m.userId === bobId),
+  );
+
+  const removeFriend = await req("DELETE", `/friends/${bobId}`, undefined, aliceToken);
+  ok("friend removed", removeFriend.status === 200);
+  await wsBob.nextOfType("friend.removed");
+  const removeAgain = await req("DELETE", `/friends/${bobId}`, undefined, aliceToken);
+  ok("removing a non-friend 404s", removeAgain.status === 404);
 
   wsAlice.close();
   wsBob.close();

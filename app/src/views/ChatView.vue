@@ -7,7 +7,9 @@ import NewChatModal from "../components/NewChatModal.vue";
 import InviteModal from "../components/InviteModal.vue";
 import MessageItem from "../components/MessageItem.vue";
 import SpaceModal from "../components/SpaceModal.vue";
-import type { MessageDto, SpaceDto } from "../types.js";
+import FriendsModal from "../components/FriendsModal.vue";
+import ChatContextMenu from "../components/ChatContextMenu.vue";
+import type { ChatDto, MessageDto, SpaceDto } from "../types.js";
 
 const auth = useAuthStore();
 const chat = useChatStore();
@@ -16,6 +18,10 @@ const router = useRouter();
 const draft = ref("");
 const showNewChat = ref(false);
 const showInvites = ref(false);
+const showFriends = ref(false);
+const contextMenu = ref<{ x: number; y: number; userId: string; displayName: string } | null>(
+  null,
+);
 // Space modal: undefined = closed, null = create mode, SpaceDto = manage mode.
 const spaceModal = ref<SpaceDto | null | undefined>(undefined);
 const scroller = ref<HTMLElement | null>(null);
@@ -164,6 +170,20 @@ async function logout(): Promise<void> {
   void router.push("/login");
 }
 
+// Right-click a DM (not applicable to groups — mute targets a person, and a
+// group has no single "other member") to bring up WhatsApp-style mute options.
+function openContextMenu(event: MouseEvent, c: ChatDto): void {
+  if (c.isGroup) return;
+  const other = c.members.find((m) => m.id !== auth.user?.id);
+  if (!other) return;
+  contextMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    userId: other.id,
+    displayName: other.displayName,
+  };
+}
+
 // -- rendering helpers -----------------------------------------------------------
 function senderName(senderId: string): string {
   if (senderId === auth.user?.id) return "You";
@@ -232,6 +252,9 @@ const typingLabel = computed(() => {
             @click="showInvites = true"
           >
             Invites
+          </button>
+          <button class="btn btn-ghost px-2.5 py-1 text-xs" @click="showFriends = true">
+            Friends
           </button>
           <button class="btn btn-ghost px-2.5 py-1 text-xs" @click="logout">
             Sign out
@@ -323,6 +346,7 @@ const typingLabel = computed(() => {
           class="flex cursor-pointer flex-col gap-0.5 rounded-[10px] px-3 py-2.5 text-left hover:bg-panel-2"
           :class="{ 'bg-panel-2': c.id === chat.activeChatId }"
           @click="chat.openChat(c.id)"
+          @contextmenu.prevent="openContextMenu($event, c)"
         >
           <span class="flex items-center justify-between gap-2">
             <span class="flex min-w-0 items-center gap-1.5 font-semibold">
@@ -332,6 +356,7 @@ const typingLabel = computed(() => {
               />
               <span class="truncate">{{ chat.chatName(c) }}</span>
               <span v-if="c.isEncrypted" class="shrink-0 text-[11px]" title="End-to-end encrypted">🔒</span>
+              <span v-if="!c.isGroup && chat.isMutedChat(c)" class="shrink-0 text-[11px]" title="Muted">🔇</span>
             </span>
             <span
               v-if="c.unreadCount"
@@ -490,6 +515,12 @@ const typingLabel = computed(() => {
 
     <NewChatModal v-if="showNewChat" @close="showNewChat = false" />
     <InviteModal v-if="showInvites" @close="showInvites = false" />
+    <FriendsModal v-if="showFriends" @close="showFriends = false" />
+    <ChatContextMenu
+      v-if="contextMenu"
+      v-bind="contextMenu"
+      @close="contextMenu = null"
+    />
     <SpaceModal
       v-if="spaceModal !== undefined"
       :space="spaceModal"

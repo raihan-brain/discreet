@@ -5,7 +5,7 @@ import { ApiError } from "../lib/errors.js";
 import { clientEventSchema } from "../schemas.js";
 import type { ServerEvent } from "../events.js";
 import { markRead, sendMessage } from "../services/messages.js";
-import { memberIds } from "../services/chats.js";
+import { memberIds, contactIds } from "../services/chats.js";
 import { hub } from "./hub.js";
 import { publish } from "./pubsub.js";
 
@@ -24,10 +24,14 @@ export async function wsRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
+    const contacts = await contactIds(userId);
     if (hub.add(userId, socket)) {
-      publish({ recipients: "all", event: { type: "presence", userId, online: true } });
+      publish({ recipients: contacts, event: { type: "presence", userId, online: true } });
     }
-    send(socket, { type: "ready", onlineUserIds: hub.onlineUserIds() });
+    send(socket, {
+      type: "ready",
+      onlineUserIds: hub.onlineUserIds().filter((id) => contacts.includes(id)),
+    });
 
     socket.on("message", async (raw) => {
       let event;
@@ -78,9 +82,9 @@ export async function wsRoutes(app: FastifyInstance): Promise<void> {
       }
     });
 
-    socket.on("close", () => {
+    socket.on("close", async () => {
       if (hub.remove(userId, socket)) {
-        publish({ recipients: "all", event: { type: "presence", userId, online: false } });
+        publish({ recipients: await contactIds(userId), event: { type: "presence", userId, online: false } });
       }
     });
   });

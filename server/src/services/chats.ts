@@ -2,6 +2,7 @@ import type pg from "pg";
 import { query, withTransaction } from "../db.js";
 import { ApiError } from "../lib/errors.js";
 import { publish } from "../ws/pubsub.js";
+import { hub } from "../ws/hub.js";
 import { toChatDto, type ChatDto, type ChatRow } from "../types.js";
 
 // One SELECT serves both the chat list and single-chat fetch: chat + caller's
@@ -52,6 +53,18 @@ export async function memberIds(chatId: string): Promise<string[]> {
   const res = await query<{ user_id: string }>(
     "select user_id from chat_members where chat_id = $1",
     [chatId],
+  );
+  return res.rows.map((r) => r.user_id);
+}
+
+/** Everyone who shares at least one chat (DM, group, or space channel) with this user. */
+export async function contactIds(userId: string): Promise<string[]> {
+  const res = await query<{ user_id: string }>(
+    `select distinct cm2.user_id
+     from chat_members cm1
+     join chat_members cm2 on cm2.chat_id = cm1.chat_id
+     where cm1.user_id = $1 and cm2.user_id <> $1`,
+    [userId],
   );
   return res.rows.map((r) => r.user_id);
 }
@@ -142,7 +155,18 @@ export async function createDm(
     return { chatId: existing.rows[0]!.id, created: false };
   });
 
-  if (created) await publishChatCreated(chatId, [otherUserId]);
+  if (created) {
+    await publishChatCreated(chatId, [otherUserId]);
+    // Brand-new contacts — neither side gets a presence update from the
+    // other's next connect/disconnect toggle without this, since that toggle
+    // is scoped to contacts as of *its own* time, not retroactively.
+    if (hub.isOnline(otherUserId)) {
+      publish({ recipients: [userId], event: { type: "presence", userId: otherUserId, online: true } });
+    }
+    if (hub.isOnline(userId)) {
+      publish({ recipients: [otherUserId], event: { type: "presence", userId, online: true } });
+    }
+  }
   const chat = await getChatForUser(chatId, userId);
   return { chat: chat!, created };
 }

@@ -47,7 +47,7 @@ Companion documents:
 ```
 app/       Desktop client — Tauri v2 shell + Vue 3 + TypeScript + Tailwind
 server/    Backend — Fastify REST + WebSocket, SQL migrations, admin CLI,
-           unit tests, 83-check end-to-end smoke test, Dockerfile
+           unit tests, 106-check end-to-end smoke test, Dockerfile
 ADR/       Architecture decision records
 docs/      This document
 docker-compose.yml   Local Postgres + Redis (+ optional containerized server)
@@ -74,7 +74,7 @@ docker-compose.yml   Local Postgres + Redis (+ optional containerized server)
 |---|---|---|
 | Shell | **Tauri v2** (Rust) | Native desktop window, installers, future OS-keychain & E2EE crypto home |
 | Framework | **Vue 3** (Composition API) + **TypeScript** | UI |
-| State | **Pinia** | Auth store + chat store (chats, messages, presence, typing) |
+| State | **Pinia** | Auth store + chat store (chats, messages, presence, typing) + friends store (friends list, mutes) |
 | Styling | **Tailwind CSS v4** | Utility-first styling, design tokens via `@theme` |
 | Router | **vue-router** (hash history) | Works identically on `http://`, `tauri://`, `file://` origins |
 | Build | **Vite 6** | Dev server + production bundling |
@@ -277,6 +277,10 @@ anywhere.
 - **WebSocket auth**: access token verified before the socket joins the hub
   (passed as a query param — acceptable over WSS for v1; one-time WS tickets
   are the documented hardening step).
+- **Presence is contact-scoped, not broadcast to every user**: online/offline
+  status only reaches users who share a chat with you (`contactIds()` in
+  `services/chats.ts`) — invite-only doesn't mean everyone knows everyone.
+  ADR-002 §10.
 - **Login is enumeration-safe** (same error for unknown email / wrong
   password) and rate-limited.
 - **Hard deletes** for user content (§3); server refuses to boot in
@@ -481,11 +485,14 @@ server   → tx: SELECT invite FOR UPDATE → validate unused/unexpired
 Every layer of the above is exercised automatically:
 
 - `server`: strict `tsc`, unit tests (crypto/token invariants), and
-  **`npm run smoke`** — an 83-check end-to-end test against a live server +
+  **`npm run smoke`** — a 106-check end-to-end test against a live server +
   Postgres + Redis covering invite lifecycle, token rotation and replay
   rejection, DM idempotency, real-time delivery between two sockets, duplicate
   suppression, membership enforcement, unread counts, typing, read receipts,
-  search scoping, edit/delete authorization, and hard-delete permanence.
+  search scoping, edit/delete authorization, hard-delete permanence,
+  contact-scoped presence (a stranger with no shared chat must not see or
+  trigger presence events), and the friends/mute lifecycle (symmetric add,
+  duplicate rejection, duration-based mute with expiry, unmute).
 - `app`: strict `vue-tsc` + production build, plus **`npm test`** (vitest) unit
   tests over the pure client logic (message content-type handling / previews).
 

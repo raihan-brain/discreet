@@ -48,7 +48,7 @@ npm run typecheck     # tsc --noEmit
 npm test              # vitest run — all unit tests
 npx vitest run test/invites.test.ts        # single test file
 npx vitest run -t "rejects an unknown token"  # single test by name
-npm run smoke          # 86-check live e2e test against a *running* server (see below)
+npm run smoke          # 109-check live e2e test against a *running* server (see below)
 npm run migrate         # apply SQL migrations standalone (server/migrations/*.sql)
 npm run setup-admin      # create the first admin from the CLI (prompts for password; refuses once any account exists)
 npm run invite -- --admin [--expires-hours=48]   # mint an invite from the CLI (recovery path only — first admin now comes from the in-app setup page)
@@ -59,8 +59,12 @@ auth, invite lifecycle, token rotation/replay rejection, DM idempotency,
 real-time WS delivery between two sockets, dedup, membership enforcement,
 unread counts, typing, read receipts, search scoping, edit/delete
 authorization, E2EE key escrow + encrypted messaging, encrypted image
-attachments, and the full spaces/channels/roles lifecycle. It is **not** a
-substitute for exercising the actual browser UI — see "Known gotchas" below.
+attachments, the full spaces/channels/roles lifecycle, contact-scoped
+presence, and the friends/mute lifecycle. It is **not** a substitute for
+exercising the actual browser UI — see "Known gotchas" below (this
+especially matters for mute, whose notification-suppression check only
+runs client-side and has no server-observable effect for the smoke script
+to assert on).
 
 ### App (`app/`)
 ```sh
@@ -122,6 +126,23 @@ SHA-256-hashed, dead-on-replay). Every message read/write is authorized in
 the SQL itself (join against `chat_members`), not just in route middleware —
 there is no "trust the caller" layer.
 
+**Presence is contact-scoped, not global.** `ws/handler.ts` only tells you
+about the online/offline status of users you share a chat with
+(`contactIds()` in `services/chats.ts`) — never `recipients: "all"`. Note
+`ws/hub.ts`'s socket registry (and therefore `onlineUserIds()`/`isOnline()`)
+is per-instance, same scope limitation the rest of the fanout model already
+has; irrelevant at single-instance family scale. See ADR-002 §10.
+
+**Friends & mute** (`services/friends.ts`, `services/mutes.ts`): friending
+is instant and mutual (no request/accept), doesn't gate DMs (everyone could
+already message everyone), and is purely organizational + a mute target.
+Mute is person-wide (not per-chat) and **enforced entirely client-side** —
+`app/src/stores/friends.ts`'s `isMuted()` gates the desktop `Notification`
+call in `stores/chat.ts`'s `maybeNotify()`; the server never filters
+`message.new` recipients, so delivery/unread counts are unaffected by mute.
+See ADR-002 §11 for the full rationale (including why this deviates from
+WhatsApp's actual per-chat-not-per-person mute).
+
 **E2EE**: per-user ECDH P-256 identity keys (private key escrowed
 client-side only in password-wrapped form — server never sees a usable
 private key), per-chat AES-256-GCM keys wrapped per member. A chat becomes
@@ -131,7 +152,7 @@ ciphertext rides the existing `messages.content` column
 for this. Client-side crypto lives in `app/src/lib/crypto.ts` and
 `app/src/lib/e2ee.ts`; server-side it's just opaque bytes.
 
-**Frontend state**: two Pinia stores. `stores/auth.ts` (session, and it
+**Frontend state**: three Pinia stores. `stores/auth.ts` (session, and it
 triggers `ensureUserKeys(password)` on login/register — E2EE key
 unlock/enrollment happens here, non-blocking). `stores/chat.ts` is the big
 one — chats, messages, presence, typing, search, and all encrypt/decrypt
@@ -140,6 +161,10 @@ rest of the UI only ever sees plaintext. Optimistic sends use a
 client-generated `clientMsgId`; the server ack swaps the optimistic message
 for the canonical one, and `(chat_id, sender_id, client_msg_id)` is a unique
 DB constraint, so retries after a dropped connection can never duplicate.
+`stores/friends.ts` (friends list + mutes) is small and mostly passive —
+`stores/chat.ts` owns the single WebSocket connection and dispatches
+`friend.*`/`mute.*` events into it, rather than each store opening its own
+subscription.
 
 **Routing** (`app/src/router.ts`) uses hash history (`/#/...`) deliberately
 — identical behavior under Vite dev, `tauri://`, and `file://` origins.
@@ -197,6 +222,22 @@ traps that fall out of that (modal scoping, textarea ambiguity, etc.).
 - Known **open issues** (build/typecheck bug, a minor a11y nit) are tracked
   in `ISSUES.md` at the repo root — check there before re-diagnosing
   something that's already written up.
+- **The built Windows `.exe`'s actual origin is `http://tauri.localhost`,
+  not `tauri://localhost`.** Tauri v2 on Windows serves the bundled
+  frontend through WebView2, whose custom-protocol handling requires an
+  `http(s)` scheme — so despite `tauri://localhost` being the name you'd
+  expect (and what v1 used), the real `Origin` header the desktop app sends
+  is `http://tauri.localhost`. If `CORS_ORIGIN` only lists
+  `tauri://localhost`, every request from the built app silently fails:
+  the preflight `OPTIONS` still returns `204`, but with no
+  `Access-Control-Allow-Origin` header, so the browser (WebView2) drops the
+  real request before it ever reaches the server — no error surfaces
+  server-side, and login/register/forgot-password all just appear to do
+  nothing. `server/.env`/`.env.example` now list both origins
+  (`http://localhost:5173,http://tauri.localhost,tauri://localhost`); if
+  this resurfaces, check the preflight response's
+  `Access-Control-Allow-Origin` header for the actual origin in play
+  before assuming it's a credentials problem.
 - **`App.vue`'s `watch(() => auth.isAuthenticated, ...)` must check
   `router.currentRoute.value.meta.requiresAuth` before redirecting to
   `/login`.** An earlier version redirected unconditionally on any
